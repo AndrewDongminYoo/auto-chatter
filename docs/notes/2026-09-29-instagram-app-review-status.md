@@ -102,3 +102,59 @@ Instagram 로그인 API 설정에서 `ai.you.wanted`의 계정별 Webhook 구독
 - 영상 녹화(제 휴대폰과 다른 Instagram 계정이 필요하고, 장면 3~5는 발송 창이 필요합니다).
 - 비즈니스 인증 필요 여부와 현재 상태.
 - 제출 자체(제 Meta 계정으로 남는 행동).
+
+## 2026-11-29 영상 녹화
+
+### Meta의 화면 녹화 요건
+
+2026-11-28에 [화면 녹화 안내](https://developers.facebook.com/docs/app-review/submission-guide/screen-recordings)와 [Instagram 플랫폼 앱 검수](https://developers.facebook.com/docs/instagram-platform/app-review)를 읽었습니다.
+
+- 로그아웃 상태에서 로그인까지의 전체 흐름, Instagram 로그인 버튼과 권한 동의 흐름 전체, 그리고 각 권한을 쓰는 기능을 보여 줘야 합니다. 녹화에서 권한의 필요가 보이지 않으면 그 권한은 승인되지 않습니다.
+- 오디오는 넣지 않습니다. UI가 영어가 아니면 자막이나 설명을 붙입니다.
+- Instagram 쪽 안내는 권한마다 스크린캐스트를 올리는 방식입니다. 한 영상으로 여러 권한을 다뤄도 되는지, 파일 형식·용량·길이 제한은 두 문서에 없었습니다.
+
+### 녹화와 발송 창
+
+대시보드와 다른 프로필의 웹 Instagram(제 다른 계정)을 한 화면에 두고 Mac 화면 녹화로 한 번에 찍었습니다. 파일은 8분 20초, 1386×1426, H.264이고 오디오 트랙이 없습니다.
+
+| 시각(UTC) | 영상 위치 | 내용                                                          |
+| --------- | --------- | ------------------------------------------------------------- |
+| 10:46:22  | 0:00      | 녹화 시작. 로그아웃 상태의 대시보드 로그인                    |
+| 10:49:55  | 3:33      | `11ebbff`를 `--var SEND_ENABLED:true`로 배포(버전 `7b404c1c`) |
+| 10:50:37  | 4:15      | 키워드 `리플릿` 댓글에 대한 비공개 답장 `sent`                |
+| 10:51:17  | 4:55      | 확인 응답 뒤 후속 메시지 발송 시작, `sent`                    |
+| 10:53:31  | 7:09      | 인박스 상담 전환 중 수동 답장 `sent`                          |
+| 10:55:17  | 녹화 뒤   | 기본값으로 다시 배포해 발송을 끔(버전 `2d524d69`)             |
+
+- 영상 위치는 녹화 시작 시각과 DB의 `sent_at`·발송 시작 시각의 차이입니다. 화면의 표시 시각과 몇 초 차이가 날 수 있습니다.
+- 준비 단계에서 Deploy 워크플로를 끄고(`11ebbff`의 자동 배포 뒤, 진행 중인 실행 없음), 팔로우 조건 규칙 `커서`를 잠시 껐습니다. 시연 규칙 `리플릿`은 녹화 중 대시보드에서 새로 만들었습니다.
+- 발송이 켜져 있던 동안 나간 것은 위 세 건뿐이고(DM 플로 0건), 세 건 모두 Meta 메시지 ID가 기록되었습니다. 끈 직후 대기 중인 발송 행은 0건이었고, 상담 전환은 해제(`active=false`)되어 있었습니다.
+- 녹화 뒤 `리플릿` 규칙을 끄고 `커서` 규칙을 다시 켰습니다. 그사이 `main`이 움직이지 않았음을 확인하고 Deploy 워크플로를 다시 켰습니다.
+
+### 녹화에 빠진 것
+
+15초 간격과 처음·마지막 30초의 2초 간격 프레임으로 확인했습니다.
+
+- 장면 1의 Instagram 로그인과 권한 동의 화면이 없습니다. 영상은 대시보드 이메일 로그인 뒤 바로 자동화 화면으로 갑니다. Meta 요건에 따라 이 흐름은 따로 찍어 붙여야 합니다.
+- 정책 페이지 세 개(`/privacy`, `/service`, `/data-deletion`)가 나오지 않습니다. 계정 화면의 연결 해제 버튼은 나옵니다.
+- 영어 자막은 아직 없습니다.
+
+두 장면은 발송이 필요 없으므로 발송 창 없이 따로 찍을 수 있습니다.
+이미 연결된 계정을 다시 연결할 때 Instagram이 동의 화면을 보여 주는지는 확인하지 않았습니다.
+
+### 영어 자막 초안
+
+| 장면 | 자막                                                                                                                  |
+| ---- | --------------------------------------------------------------------------------------------------------------------- |
+| 1    | The owner logs in and connects their Instagram professional account. The app shows the connected username.            |
+| 2    | The owner picks one of their own posts and sets a keyword and the first private reply.                                |
+| 3    | A follower comments with the keyword. The app sends one private reply, and the history shows it was accepted by Meta. |
+| 4    | The follower taps the button. The app receives the reply and sends the configured follow-up message.                  |
+| 5    | The owner reads the conversation in the inbox and sends a manual reply within the 24-hour window.                     |
+| 6    | The owner can disconnect the account and delete data. Privacy policy, terms and data deletion pages.                  |
+
+### 남은 일(2026-11-29)
+
+- 장면 1(Instagram 로그인과 권한 동의)과 정책 페이지를 따로 녹화해 붙이고, 영어 자막을 넣습니다.
+- 비즈니스 인증 필요 여부와 현재 상태.
+- 제출.
