@@ -153,8 +153,22 @@ Instagram 로그인 API 설정에서 `ai.you.wanted`의 계정별 Webhook 구독
 | 5    | The owner reads the conversation in the inbox and sends a manual reply within the 24-hour window.                     |
 | 6    | The owner can disconnect the account and delete data. Privacy policy, terms and data deletion pages.                  |
 
+### 보충 녹화
+
+같은 날 55초짜리 보충 영상을 찍었습니다(1260×1426, 오디오 없음).
+
+- 0:00~0:18에 개인정보처리방침, 데이터 삭제 안내, 서비스 이용약관 페이지가 나옵니다.
+- 0:18~0:42에 계정 화면의 "계정 연결"에서 Instagram 동의 화면을 거쳐 대시보드로 돌아옵니다.
+- 동의 화면은 첫 동의 화면이 아니라 "이전에 연결하셨습니다. 계속 공유하시겠어요?"라는 재동의 화면이고, 세 권한의 이름이 나오지 않습니다. 첫 동의 화면을 띄우려면 Instagram에서 앱 권한을 제거해야 하는데, 그러면 앱 해제 처리가 연결을 비활성으로 바꾸고 이 연결의 댓글 규칙을 모두 끕니다(`disconnectInTransaction`). 그래서 재동의 화면으로 제출하기로 했습니다.
+- 동의 화면의 앱 이름은 Instagram 앱 이름인 "AutoMessage - IG"입니다.
+- 이 재연결로 12:45:58Z에 새 토큰을 받았고(만료 2027-01-28), 웹훅 구독 확인을 통과했습니다. 재연결은 계정 발송 설정을 끄므로(`instagram-oauth.ts`의 연결 저장) 계정 발송 설정이 `false`가 되었고, 다음 발송 창 때 다시 정하기로 하고 꺼 두었습니다. 댓글 규칙은 바뀌지 않았습니다.
+
+검수자에게 보일 설명에 다음 문장을 넣습니다.
+
+> The consent screen in the video is Instagram's re-consent screen, because this test account had connected the app before. AutoMessage - IG is the Instagram app name of AutoChatter. The app requests exactly instagram_business_basic, instagram_business_manage_comments and instagram_business_manage_messages.
+
 ### 남은 일(2026-11-29)
 
-- 장면 1(Instagram 로그인과 권한 동의)과 정책 페이지를 따로 녹화해 붙이고, 영어 자막을 넣습니다.
+- 본 영상과 보충 영상을 합치고 영어 자막을 넣습니다.
 - 비즈니스 인증 필요 여부와 현재 상태.
 - 제출.
