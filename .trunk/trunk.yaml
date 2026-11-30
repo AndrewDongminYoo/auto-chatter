@@ -41,8 +41,8 @@ lint:
   enabled:
     - actionlint@1.7.12
     - black@26.10.1
-    - cspell@10.5.2
-    - eslint@10.15.0
+    - cspell@10.6.0
+    - eslint@10.16.0
     - git-diff-check
     - hadolint@2.15.1
     - markdownlint@0.50.1
