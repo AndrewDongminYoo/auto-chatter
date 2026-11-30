@@ -1,6 +1,7 @@
 import { instagramAdapter, partitionInstagramEvents } from "./channel-adapter.ts";
 import { ingestMessages } from "./follow-flow.ts";
 import { ingestMessageReads, parseMessageReadEvents } from "./message-reads.ts";
+import { ingestMessageUpdates, parseMessageUpdates } from "./message-updates.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Pool } from "pg";
 import { ingestComments } from "./store.ts";
@@ -58,9 +59,11 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
   let comments;
   let messages;
   let reads;
+  let updates;
   try {
     ({ comments, messages } = partitionInstagramEvents(instagramAdapter.decodeWebhook(body)));
     reads = parseMessageReadEvents(body);
+    updates = parseMessageUpdates(body);
   } catch {
     response.writeHead(400).end();
     return;
@@ -68,6 +71,8 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse,
 
   await ingestComments(config.pool, comments);
   await ingestMessages(config.pool, messages);
+  // Edits and echoes run after the inbound DMs committed, so an edit finds an original of the same body.
+  await ingestMessageUpdates(config.pool, updates);
   await ingestMessageReads(config.pool, reads);
   response.writeHead(200).end();
 }

@@ -96,6 +96,7 @@ unexecutable
 unrecallable
 unreviewed
 unscanned
+unsend
 unstored
 unwritable
 upserts

@@ -23,6 +23,8 @@ export const EXPORTED_TABLES: Record<string, { scope: "self" | "workspace" | "co
   instagram_follow_messages: { scope: "connection" },
   instagram_message_receipts: { scope: "connection" },
   instagram_inbox_messages: { scope: "workspace" },
+  // Messages the account sent from the Instagram app (#20), kept apart from the inbound messages above.
+  instagram_inbox_echoes: { scope: "workspace" },
   // Kept DM text is removed after 15 minutes and is not exported in the meantime either.
   instagram_unmatched_replies: { scope: "workspace", omit: ["message_text"] },
   instagram_contact_automation: { scope: "workspace" },

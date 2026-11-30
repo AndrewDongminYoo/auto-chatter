@@ -397,6 +397,38 @@ test("a read of the reply a run waits on neither answers nor ends that run (#312
   assert.deepEqual((await pool.query("SELECT recipient_id,message_id FROM instagram_message_reads")).rows, [{ recipient_id: "456", message_id: "m-comment-ask" }]);
 });
 
+test("an echo from the Instagram app is stored apart and neither answers a waiting run nor wakes anything (#20)", async () => {
+  await awaitingReplyRuns();
+  await pool.query("UPDATE instagram_connections SET inbox_enabled=true,inbox_enabled_at=now()-interval '1 day' WHERE id=$1", [connectionId]);
+  published = [];
+  const body = JSON.stringify({
+    object: "instagram",
+    entry: [
+      {
+        id: "123",
+        time: Date.now(),
+        messaging: [{ sender: { id: "123" }, recipient: { id: "456" }, timestamp: Date.now() - 1000, message: { mid: "echo-mid", is_echo: true, text: "answered in the app" } }],
+      },
+    ],
+  });
+  const response = await worker.fetch(
+    new Request("https://example.test/webhooks/instagram", {
+      method: "POST",
+      body,
+      headers: { "x-hub-signature-256": "sha256=" + createHmac("sha256", "test-secret").update(body).digest("hex") },
+    }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(published, []);
+  assert.deepEqual((await pool.query("SELECT status,(SELECT count(*)::int FROM flow_step_runs) AS steps FROM flow_runs ORDER BY id")).rows, [
+    { status: "awaiting_reply", steps: 0 },
+    { status: "awaiting_reply", steps: 0 },
+  ]);
+  assert.deepEqual((await pool.query("SELECT connection_id,recipient_id,message_id,text FROM instagram_inbox_echoes")).rows, [{ connection_id: connectionId, recipient_id: "456", message_id: "echo-mid", text: "answered in the app" }]);
+  assert.equal((await pool.query("SELECT count(*)::int AS count FROM instagram_inbox_messages WHERE message_id='echo-mid'")).rows[0].count, 0);
+});
+
 // The stored fixture token expires within the alert window; the operations tests use a longer one.
 async function longLivedToken() {
   await pool.query("UPDATE instagram_connections SET token_expires_at=now()+interval '30 days'");

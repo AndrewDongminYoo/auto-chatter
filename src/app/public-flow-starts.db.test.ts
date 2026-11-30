@@ -695,10 +695,13 @@ test("both tables are registered for export, the key table for the workspace mov
   // The runner replays 081 before 082 on every rollout; with a flows:start key stored, 081 must not fail.
   const contactWrites = await readFile(new URL("../../db/migrations/081_api_key_contact_writes.sql", import.meta.url), "utf8");
   const migration = await readFile(new URL("../../db/migrations/082_flow_api_starts.sql", import.meta.url), "utf8");
+  // 083 redefines the three deletion functions after 082, as the runner does.
+  const echoes = await readFile(new URL("../../db/migrations/083_inbox_echoes_edits.sql", import.meta.url), "utf8");
   assert.ok((await pool.query("SELECT 1 FROM api_keys WHERE 'flows:start'=ANY(scopes)")).rowCount);
   for (let run = 0; run < 2; run++) {
     await pool.query(contactWrites);
     await pool.query(migration);
+    await pool.query(echoes);
   }
   assert.deepEqual(await functions(), current);
   assert.deepEqual(await constraints(), named);

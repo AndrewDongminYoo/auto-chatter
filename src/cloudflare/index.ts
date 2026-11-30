@@ -1,6 +1,7 @@
 import { processNextManualReply, assertManualReplyAllowed, recoverStaleManualReplies } from "../instagram/manual-reply-worker.ts";
 import { instagramAdapter, partitionInstagramEvents } from "../instagram/channel-adapter.ts";
 import { ingestMessageReads, parseMessageReadEvents } from "../instagram/message-reads.ts";
+import { ingestMessageUpdates, parseMessageUpdates } from "../instagram/message-updates.ts";
 import { clearExpiredUnmatchedReplies, ingestMessages, processNextFollowReply, reconcileUnmatchedReplies, recoverStaleFollowReplies } from "../instagram/follow-flow.ts";
 import { readMetaGraphError, type IdentityCheck } from "../instagram/meta-graph-error.ts";
 import { clearReauthRequired, markReauthRequired } from "../app/instagram-reauth.ts";
@@ -175,9 +176,11 @@ async function receive(request: Request, env: Env, correlationId: string): Promi
   let comments;
   let messages;
   let reads;
+  let updates;
   try {
     ({ comments, messages } = partitionInstagramEvents(instagramAdapter.decodeWebhook(body)));
     reads = parseMessageReadEvents(body);
+    updates = parseMessageUpdates(body);
   } catch {
     return new Response(null, { status: 400 });
   }
@@ -193,6 +196,9 @@ async function receive(request: Request, env: Env, correlationId: string): Promi
       // The commit is durable. Cron repairs the DB-to-Queue publication gap.
       logOperation({ event: "queue_publish_failed", code: "reply_notification_failed", correlation_id: correlationId });
     }
+    // Edits and echoes (#20) come after the inbound DMs are committed and woken, so an edit finds an original of the
+    // same body and a failed write cannot delay a send; like a read, they create no due work, so nothing is woken.
+    await ingestMessageUpdates(pool, updates);
     // Reads are stored last, after the comments and DMs are committed and woken, so a failed read write cannot delay
     // them. It returns 503 and Meta redelivers the body, whose comments and DMs are then deduplicated. A read creates
     // no due work, so its account is not woken.

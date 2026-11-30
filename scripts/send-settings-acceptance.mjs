@@ -92,6 +92,7 @@
     if (route === "/api/activity" && fixture.activityFailure) return Response.json({ error: "service_unavailable" }, { status: 503 });
     const thread = `/api/connections/${connectionId}/inbox/999`;
     if (route === thread) return Response.json({ messages: [], before: null });
+    if (route === `${thread}/echoes`) return Response.json({ echoes: [], before: null });
     if (route === `${thread}/replies`) return Response.json({ replies: [], before: null });
     if (route === `${thread}/reply-status`)
       return Response.json({

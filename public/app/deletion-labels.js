@@ -19,6 +19,7 @@ const deletedLabels = {
   instagram_dm_last_inbound: "마지막 수신 DM 시각",
   instagram_dm_profiles: "DM 사용자 이름",
   instagram_inbox_messages: "보관한 수신 DM",
+  instagram_inbox_echoes: "인스타그램 앱에서 보낸 DM",
   instagram_unmatched_replies: "연결 대기 응답 DM",
   instagram_inbox_handoffs: "상담 전환",
   instagram_inbox_handoff_events: "상담 전환 이력",

@@ -1383,6 +1383,18 @@ select:disabled {
   border: 1px dashed var(--border);
   color: var(--muted-foreground);
 }
+/* A message sent from the Instagram app (#20) sits on the right: its bubble is as wide as its text, and the
+   lines under it end at the same right edge. The service's own reply cards keep their layout. */
+#inbox-messages .echo-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+#inbox-messages .echo-message .bubble.outgoing {
+  width: fit-content;
+  max-width: 80%;
+  margin: 0;
+}
 #inbox-messages .message-note {
   display: flex;
   align-items: center;

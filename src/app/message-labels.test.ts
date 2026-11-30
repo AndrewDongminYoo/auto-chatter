@@ -8,6 +8,9 @@ type Message = { kind: string; text: string; attachments?: { type: string; title
 interface MessageLabels {
   messageContent(message: Message): { body: string; note: string; notice: "attachment" | "unsupported" | "deleted" | null };
   messagePreview(kind: string | null | undefined, preview: string | null | undefined): string;
+  echoContent(message: Message): { body: string; note: string; notice: "attachment" | "unsupported" | "deleted" | null };
+  editedLabel(editCount: number | null | undefined): string;
+  visibleEchoes(echoes: Iterable<{ id: string; message_id: string }>, replies: Iterable<{ provider_message_id?: string | null }>): { id: string; message_id: string }[];
 }
 
 // public/app/message-labels.js is a classic browser script; its top-level functions become context globals.
@@ -61,4 +64,33 @@ test("the list preview keeps stored text and names a message that has none", () 
   assert.equal(labels.messagePreview("unsupported", ""), "Instagram에서만 볼 수 있는 메시지");
   assert.equal(labels.messagePreview("deleted", ""), "취소된 메시지");
   assert.equal(labels.messagePreview(undefined, null), "");
+});
+
+test("an edited DM is marked with its edit count, and a never-edited one is not (#20)", () => {
+  assert.equal(labels.editedLabel(null), "");
+  assert.equal(labels.editedLabel(undefined), "");
+  assert.equal(labels.editedLabel(0), "수정됨");
+  assert.equal(labels.editedLabel(2), "수정됨 2회");
+});
+
+test("an echo reads like a received message, names the Instagram app and has its own unsend notice (#20)", () => {
+  // A top-level const of a classic script is a lexical binding, not a property of the context object.
+  assert.equal(vm.runInContext("echoLabel", context), "Instagram 앱에서 보냄");
+  assert.deepEqual(plain(labels.echoContent({ kind: "text", text: "앱에서 답장", attachments: null })), { body: "앱에서 답장", note: "", notice: null });
+  assert.deepEqual(plain(labels.echoContent({ kind: "attachment", text: "", attachments: [{ type: "image" }] })), { body: "사진", note: "Instagram 앱에서 확인하세요.", notice: "attachment" });
+  assert.deepEqual(plain(labels.echoContent({ kind: "text", text: "", deleted_at: "2026-11-30T00:00:00Z" })), { body: "Instagram 앱에서 보낸 뒤 취소한 메시지입니다.", note: "", notice: "deleted" });
+  assert.deepEqual(plain(labels.echoContent({ kind: "deleted", text: "" })).notice, "deleted");
+  assert.notEqual(labels.messageContent({ kind: "deleted", text: "" }).body, labels.echoContent({ kind: "deleted", text: "" }).body);
+});
+
+test("an echo of a loaded manual reply's own send is not drawn beside the reply (#20)", () => {
+  const echoes = [
+    { id: "1", message_id: "mid.app" },
+    { id: "2", message_id: "mid.service" },
+  ];
+  // The echo list was read before the reply stored its provider ID, and the reply list after.
+  const replies = [{ provider_message_id: "mid.service" }, { provider_message_id: null }, {}];
+  assert.deepEqual(plain(labels.visibleEchoes(echoes, replies)), [{ id: "1", message_id: "mid.app" }]);
+  // A reply with no provider ID yet hides nothing.
+  assert.deepEqual(plain(labels.visibleEchoes(new Map(echoes.map((echo) => [echo.id, echo])).values(), [{ provider_message_id: null }])), echoes);
 });

@@ -134,7 +134,7 @@ const dashboardGlobals = [
   // manual-reply-reports.js
   { readers: ["app"], names: ["createManualReplyReports"] },
   // message-labels.js
-  { readers: ["inbox"], names: ["messageContent", "messagePreview"] },
+  { readers: ["inbox"], names: ["echoContent", "echoLabel", "editedLabel", "messageContent", "messagePreview", "visibleEchoes"] },
   // notice-placement.js
   { readers: ["app"], names: ["actionErrorPlacement", "noticeCloseFocusTarget", "viewChangeClearsMessages"] },
   // plan-labels.js

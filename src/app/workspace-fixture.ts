@@ -56,6 +56,11 @@ export async function seedWorkspace(pool: Pool, workspace: string, user: string,
     [workspace, connection, `dm-${account}`],
   );
   await pool.query(
+    `INSERT INTO instagram_inbox_echoes(workspace_id,connection_id,recipient_id,message_id,text,kind,message_at)
+     VALUES($1,$2,'900',$3,'echo text','text',now())`,
+    [workspace, connection, `echo-${account}`],
+  );
+  await pool.query(
     `INSERT INTO instagram_unmatched_replies(workspace_id,connection_id,sender_id,message_id,message_text,message_at)
      VALUES($1,$2,'900',$3,'kept dm text','2026-10-01T00:00:00Z')`,
     [workspace, connection, `kept-${account}`],

@@ -1075,7 +1075,7 @@ function createInbox({ api, node, getConnections, getRole, getUserId, getTimeZon
       : "자동화 상태 · 직접 답장하려면 상담을 시작하세요. 이미 발송 중인 자동 답장은 상담을 시작해도 취소되지 않습니다.";
     byId("inbox-thread-refresh").disabled = state.loading;
     byId("inbox-older").disabled = state.loading;
-    byId("inbox-older").hidden = !state.beforeMessages && !state.beforeReplies;
+    byId("inbox-older").hidden = !state.beforeMessages && !state.beforeReplies && !state.beforeEchoes;
     for (const button of byId("inbox-messages").querySelectorAll("button[data-mutation]")) button.disabled = button.dataset.unavailable === "true" || state.busy || Boolean(state.operation) || (["retry", "reschedule"].includes(button.dataset.mutation) && blocked);
     for (const item of byId("inbox-messages").querySelectorAll("[data-reply-id]")) for (const input of item.querySelectorAll("textarea, input")) input.disabled = state.operation?.replyId === item.dataset.replyId;
   }
@@ -1275,33 +1275,49 @@ function createInbox({ api, node, getConnections, getRole, getUserId, getTimeZon
     return svg;
   }
 
+  // One stored message's bubble and the note under it, for a received message and for an echo alike.
+  function messageBody(item, content, side) {
+    // Attachments, unsupported and withdrawn messages show a text notice with an icon, drawn apart from the sender's
+    // own words; the service never stores their media (#20).
+    if (content.notice) {
+      const bubble = node("p", "", `bubble ${side} notice notice-${content.notice}`);
+      bubble.append(noticeIcon(content.notice), node("span", content.body));
+      item.append(bubble);
+    } else item.append(node("p", content.body, `bubble ${side}`));
+    // A typed DM's attachments are named under its bubble with the clip icon; a notice bubble already shows it.
+    if (content.note && content.notice) item.append(node("p", content.note, "hint"));
+    else if (content.note) {
+      const note = node("p", "", "hint message-note");
+      note.append(noticeIcon("attachment"), node("span", content.note));
+      item.append(note);
+    }
+  }
+
   function timeline(state) {
-    const rows = [...[...state.messages.values()].map((message) => ({ time: message.message_at, id: `m:${message.id}`, message })), ...[...state.replies.values()].map((reply) => ({ time: reply.created_at, id: `r:${reply.id}`, reply }))].sort(
-      (a, b) => Date.parse(a.time) - Date.parse(b.time) || a.id.localeCompare(b.id),
-    );
+    // Echoes (messages the account sent from the Instagram app, #20) have their own IDs, so each source keeps its prefix.
+    const rows = [
+      ...[...state.messages.values()].map((message) => ({ time: message.message_at, id: `m:${message.id}`, message })),
+      ...[...state.replies.values()].map((reply) => ({ time: reply.created_at, id: `r:${reply.id}`, reply })),
+      ...visibleEchoes(state.echoes.values(), state.replies.values()).map((echo) => ({ time: echo.message_at, id: `e:${echo.id}`, echo })),
+    ].sort((a, b) => Date.parse(a.time) - Date.parse(b.time) || a.id.localeCompare(b.id));
     const fragment = document.createDocumentFragment();
     for (const row of rows) {
       if (row.reply) {
         fragment.append(replyCard(state, row.reply));
         continue;
       }
-      const item = node("article", "", "inbox-message incoming-message");
-      // Attachments, unsupported and withdrawn messages show a text notice with an icon, drawn apart from the sender's
-      // own words; the service never stores their media (#20).
-      const content = messageContent(row.message);
-      if (content.notice) {
-        const bubble = node("p", "", `bubble incoming notice notice-${content.notice}`);
-        bubble.append(noticeIcon(content.notice), node("span", content.body));
-        item.append(bubble);
-      } else item.append(node("p", content.body, "bubble incoming"));
-      // A typed DM's attachments are named under its bubble with the clip icon; a notice bubble already shows it.
-      if (content.note && content.notice) item.append(node("p", content.note, "hint"));
-      else if (content.note) {
-        const note = node("p", "", "hint message-note");
-        note.append(noticeIcon("attachment"), node("span", content.note));
-        item.append(note);
+      if (row.echo) {
+        const item = node("article", "", "inbox-message outgoing-message echo-message");
+        messageBody(item, echoContent(row.echo), "outgoing");
+        item.append(node("p", `${echoLabel} · ${date(row.time)}`, "hint"));
+        fragment.append(item);
+        continue;
       }
-      item.append(node("p", `${row.message.kind === "postback" ? "버튼 응답 · " : "수신 · "}${date(row.time)}`, "hint"));
+      const item = node("article", "", "inbox-message incoming-message");
+      messageBody(item, messageContent(row.message), "incoming");
+      // The sender's edit replaced the stored text; only the latest text and the edit count are kept.
+      const edited = row.message.deleted_at ? "" : editedLabel(row.message.edit_count);
+      item.append(node("p", `${row.message.kind === "postback" ? "버튼 응답 · " : "수신 · "}${edited ? `${edited} · ` : ""}${date(row.time)}`, "hint"));
       fragment.append(item);
     }
     if (!rows.length) fragment.append(node("p", "보관한 메시지가 없습니다.", "hint"));
@@ -1324,7 +1340,7 @@ function createInbox({ api, node, getConnections, getRole, getUserId, getTimeZon
 
   async function loadConversation(older = false) {
     const state = selected;
-    if (!state || (older && (state.loading || (!state.beforeMessages && !state.beforeReplies)))) return;
+    if (!state || (older && (state.loading || (!state.beforeMessages && !state.beforeReplies && !state.beforeEchoes)))) return;
     const session = epoch,
       request = ++state.readRequest,
       previewAt = ++previewSeq,
@@ -1335,9 +1351,10 @@ function createInbox({ api, node, getConnections, getRole, getUserId, getTimeZon
     byId("inbox-message-status").textContent = "대화와 발송 상태를 불러오고 있습니다…";
     controls();
     try {
-      const [messages, replies, status, context] = await Promise.all([
+      const [messages, replies, echoes, status, context] = await Promise.all([
         older && !state.beforeMessages ? { messages: [], before: null } : api(`${base(state)}${older ? `?before=${encodeURIComponent(state.beforeMessages)}` : ""}`),
         older && !state.beforeReplies ? { replies: [], before: null } : api(`${base(state)}/replies${older ? `?before=${encodeURIComponent(state.beforeReplies)}` : ""}`),
+        older && !state.beforeEchoes ? { echoes: [], before: null } : api(`${base(state)}/echoes${older ? `?before=${encodeURIComponent(state.beforeEchoes)}` : ""}`),
         api(`${base(state)}/reply-status`),
         api(`${base(state)}/context`),
       ]);
@@ -1345,6 +1362,7 @@ function createInbox({ api, node, getConnections, getRole, getUserId, getTimeZon
       if (!older) {
         state.messages.clear();
         state.replies.clear();
+        state.echoes.clear();
       }
       for (const row of messages.messages) state.messages.set(row.id, row);
       if (!older) refreshListedPreview(state, messages.latest, previewAt);
@@ -1352,12 +1370,14 @@ function createInbox({ api, node, getConnections, getRole, getUserId, getTimeZon
       if (messages.label_set && labelWrites === state.labelWrites) showLabelSet(state, messages.label_set);
       if ("reminder" in messages && reminderWrites === state.reminderWrites) showReminder(state, messages.reminder);
       for (const row of replies.replies) state.replies.set(row.id, row);
+      for (const row of echoes.echoes) state.echoes.set(row.id, row);
       for (const id of state.notes.keys()) {
         const reply = state.replies.get(id);
         if (reply && !((reply.status === "unknown" && !reply.resolved_at) || (reply.status === "failed" && reply.safe_to_retry && ![...state.replies.values()].some((row) => row.retry_of === id)))) state.notes.delete(id);
       }
       state.beforeMessages = messages.before;
       state.beforeReplies = replies.before;
+      state.beforeEchoes = echoes.before;
       state.status = status;
       state.context = context;
       const remaining = Date.parse(status.window_expires_at) - Date.parse(status.checked_at);
@@ -1464,6 +1484,7 @@ function createInbox({ api, node, getConnections, getRole, getUserId, getTimeZon
         notes: new Map(),
         messages: new Map(),
         replies: new Map(),
+        echoes: new Map(),
         readRequest: 0,
         loading: false,
         busy: false,
