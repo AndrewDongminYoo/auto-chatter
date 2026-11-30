@@ -128,6 +128,11 @@ beforeEach(async () => {
      VALUES($1,$2,'902','dm-902','dm only person','text',now())`,
     [workspaceId, connectionId],
   );
+  await pool.query(
+    `INSERT INTO instagram_inbox_echoes(workspace_id,connection_id,recipient_id,message_id,text,kind,message_at)
+     VALUES($1,$2,'902','echo-902','sent from the app','text',now())`,
+    [workspaceId, connectionId],
+  );
   // A commenter who never received a reply must survive every other person's deletion.
   await pool.query(
     `INSERT INTO instagram_comment_events(workspace_id,connection_id,comment_id,media_id,sender_id,comment_text)
@@ -296,6 +301,8 @@ test("a reply confirmed while the deletion waits joins the person before deletio
 test("a DM-only person without a reply bridge loses only their DM records and grants", async () => {
   const { result } = (await deletePerson("dm_recipient", "902")).rows[0]!;
   assert.equal(result.deleted_counts.instagram_inbox_messages, 1);
+  assert.equal(result.deleted_counts.instagram_inbox_echoes, 1);
+  assert.equal((await pool.query("SELECT count(*) FROM instagram_inbox_echoes WHERE recipient_id='902'")).rows[0].count, "0");
   assert.equal(result.deleted_counts.channel_consent_state, 1);
   assert.equal(result.deleted_counts.instagram_comment_events, 0);
   assert.equal(result.retained_counts.carried_comment_sender_revokes, 0);

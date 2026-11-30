@@ -28,6 +28,7 @@ const connectionTables = [
   "instagram_follow_messages",
   "instagram_message_receipts",
   "instagram_inbox_messages",
+  "instagram_inbox_echoes",
   "instagram_unmatched_replies",
   "instagram_contact_automation",
   "instagram_contact_tags",
@@ -90,6 +91,11 @@ async function seedConnection(connection: string, workspace: string, account: st
   await pool.query(
     `INSERT INTO instagram_inbox_messages(workspace_id,connection_id,recipient_id,message_id,text,kind,message_at)
      VALUES($1,$2,'900','dm-1','personal dm text','text',now())`,
+    [workspace, connection],
+  );
+  await pool.query(
+    `INSERT INTO instagram_inbox_echoes(workspace_id,connection_id,recipient_id,message_id,text,kind,message_at)
+     VALUES($1,$2,'900','echo-1','sent from the app','text',now())`,
     [workspace, connection],
   );
   await pool.query(
@@ -335,6 +341,8 @@ test("deletion migration replays and the function stays owned outside server rol
   await pool.query(await readFile(new URL("../../db/migrations/078_active_contact_deletion_counts.sql", import.meta.url), "utf8"));
   await pool.query(await readFile(new URL("../../db/migrations/080_api_keys.sql", import.meta.url), "utf8"));
   await pool.query(await readFile(new URL("../../db/migrations/082_flow_api_starts.sql", import.meta.url), "utf8"));
+  await pool.query(await readFile(new URL("../../db/migrations/083_inbox_echoes_edits.sql", import.meta.url), "utf8"));
+  await pool.query(await readFile(new URL("../../db/migrations/083_inbox_echoes_edits.sql", import.meta.url), "utf8"));
   const body = await pool.query("SELECT pg_get_functiondef('public.delete_connection_data(uuid,uuid,uuid,text)'::regprocedure) AS body");
   assert.match(body.rows[0].body, /ORDER BY id FOR UPDATE/);
   assert.match(body.rows[0].body, /flow_step_runs/);

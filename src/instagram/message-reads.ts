@@ -49,6 +49,19 @@ export function parseMessageReadEvents(body: Uint8Array): InstagramMessageRead[]
   return reads;
 }
 
+// Whether the message ID is a provider_message_id that one of the send tables stored for the connection: a private
+// reply, a follow reply (every reply's ID through instagram_follow_messages, #321, and the follow row's latest ID,
+// which also covers a reply sent by a worker that ran before migration 071), a manual reply, a DM flow or external
+// flow start delivery, or a campaign delivery. Reads (#312) and the inbox echoes (#20) share this one list, so a new
+// send table is added in one place. Each lookup uses the table's (connection_id, provider_message_id) index.
+export const sentByServiceSql = (connection: string, messageId: string): string =>
+  `(EXISTS(SELECT 1 FROM private_reply_outbox s WHERE s.connection_id=${connection} AND s.provider_message_id=${messageId})
+    OR EXISTS(SELECT 1 FROM instagram_follow_messages s WHERE s.connection_id=${connection} AND s.provider_message_id=${messageId})
+    OR EXISTS(SELECT 1 FROM instagram_follow_conversations s WHERE s.connection_id=${connection} AND s.provider_message_id=${messageId})
+    OR EXISTS(SELECT 1 FROM instagram_manual_replies s WHERE s.connection_id=${connection} AND s.provider_message_id=${messageId})
+    OR EXISTS(SELECT 1 FROM flow_dm_deliveries s WHERE s.connection_id=${connection} AND s.provider_message_id=${messageId})
+    OR EXISTS(SELECT 1 FROM campaign_deliveries s WHERE s.connection_id=${connection} AND s.provider_message_id=${messageId}))`;
+
 // Stores the reads of messages the service sent: the account must be an active connection and `read.mid` must be a
 // provider_message_id stored for that connection by one of the send tables. Any other read (a message a person sent
 // from the Instagram app, another connection's message) leaves no row. The first stored read_at of a
@@ -71,15 +84,7 @@ export async function ingestMessageReads(pool: Pool, reads: readonly InstagramMe
          FROM unnest($1::text[],$2::text[],$3::text[],$4::timestamptz[]) WITH ORDINALITY
            AS r(account_id,reader_id,message_id,read_at,position)
          JOIN instagram_connections c ON c.account_id=r.account_id AND c.id=ANY($5::uuid[])
-         WHERE EXISTS(SELECT 1 FROM private_reply_outbox s WHERE s.connection_id=c.id AND s.provider_message_id=r.message_id)
-           OR EXISTS(SELECT 1 FROM instagram_follow_messages s
-             WHERE s.connection_id=c.id AND s.provider_message_id=r.message_id)
-           OR EXISTS(SELECT 1 FROM instagram_follow_conversations s
-             WHERE s.connection_id=c.id AND s.provider_message_id=r.message_id)
-           OR EXISTS(SELECT 1 FROM instagram_manual_replies s
-             WHERE s.connection_id=c.id AND s.provider_message_id=r.message_id)
-           OR EXISTS(SELECT 1 FROM flow_dm_deliveries s WHERE s.connection_id=c.id AND s.provider_message_id=r.message_id)
-           OR EXISTS(SELECT 1 FROM campaign_deliveries s WHERE s.connection_id=c.id AND s.provider_message_id=r.message_id)
+         WHERE ${sentByServiceSql("c.id", "r.message_id")}
          ORDER BY r.position
          ON CONFLICT(connection_id,message_id,recipient_id) DO NOTHING`,
         [reads.map((read) => read.accountId), reads.map((read) => read.readerId), reads.map((read) => read.messageId), reads.map((read) => read.readAt.toISOString()), connections.rows.map((row) => row.id)],

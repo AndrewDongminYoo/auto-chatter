@@ -18,6 +18,7 @@ const attachmentNames = {
 };
 
 const deletedNotice = "보낸 사람이 취소한 메시지입니다.";
+const echoDeletedNotice = "Instagram 앱에서 보낸 뒤 취소한 메시지입니다.";
 const unsupportedNotice = "Instagram에서만 볼 수 있는 메시지입니다.";
 const openInInstagram = "Instagram 앱에서 확인하세요.";
 
@@ -76,4 +77,43 @@ function messagePreview(kind, preview) {
   if (kind === "attachment") return "첨부를 보냈습니다";
   if (kind === "unsupported") return "Instagram에서만 볼 수 있는 메시지";
   return "";
+}
+
+/**
+ * The mark of a received typed DM that its sender edited (#20): only the latest text is stored, with Meta's edit count.
+ * An empty string for a message that was never edited.
+ * @param {number | null | undefined} editCount
+ */
+function editedLabel(editCount) {
+  if (typeof editCount !== "number") return "";
+  return editCount > 0 ? `수정됨 ${editCount}회` : "수정됨";
+}
+
+/**
+ * The bubble of a message the account sent from the Instagram app (#20), read like a received message: its text, or
+ * a notice for an attachment, an unsupported message or an unsend.
+ * @param {{ kind: string, text: string, attachments?: { type: string, title?: string }[] | null, deleted_at?: string | null }} echo
+ * @returns {{ body: string, note: string, notice: "attachment" | "unsupported" | "deleted" | null }}
+ */
+function echoContent(echo) {
+  const content = messageContent(echo);
+  return content.notice === "deleted" ? { ...content, body: echoDeletedNotice } : content;
+}
+
+// The label under a message the account sent from the Instagram app, apart from the service's own sends.
+const echoLabel = "Instagram 앱에서 보냄";
+
+/**
+ * The echoes to draw beside the loaded manual replies: an echo whose message ID is a loaded reply's provider message ID
+ * is that reply's own send. The server leaves such echoes out, but the echo and reply lists are separate requests, so
+ * an echo read before its reply stored the provider ID can arrive with the reply that has it (#20).
+ * @template {{ message_id: string }} T
+ * @param {Iterable<T>} echoes
+ * @param {Iterable<{ provider_message_id?: string | null }>} replies
+ * @returns {T[]}
+ */
+function visibleEchoes(echoes, replies) {
+  const sent = new Set();
+  for (const reply of replies) if (reply.provider_message_id) sent.add(reply.provider_message_id);
+  return [...echoes].filter((echo) => !sent.has(echo.message_id));
 }

@@ -340,8 +340,12 @@ CREATE TABLE IF NOT EXISTS instagram_inbox_messages (
   attachments jsonb,
   -- When the sender withdrew the message; the stored text and attachments are cleared at the same time.
   deleted_at timestamptz,
+  -- The num_edit of the latest edit the sender made to a typed DM (#20, migration 083); text then holds the edited
+  -- text, and no earlier text is kept. NULL when the message was never edited.
+  edit_count integer,
   FOREIGN KEY(connection_id,workspace_id) REFERENCES instagram_connections(id,workspace_id),
   UNIQUE(connection_id,message_id),
+  CONSTRAINT instagram_inbox_messages_edit CHECK(edit_count IS NULL OR (edit_count>=0 AND kind='text')),
   CONSTRAINT instagram_inbox_messages_content CHECK(
     (attachments IS NULL OR (jsonb_typeof(attachments)='array' AND jsonb_array_length(attachments) BETWEEN 1 AND 10))
     AND (kind<>'attachment' OR attachments IS NOT NULL OR deleted_at IS NOT NULL)
@@ -353,6 +357,43 @@ CREATE TABLE IF NOT EXISTS instagram_inbox_messages (
 );
 CREATE INDEX IF NOT EXISTS instagram_inbox_messages_conversation_idx
   ON instagram_inbox_messages(workspace_id,connection_id,recipient_id,id DESC);
+-- Messages sent from the Instagram account itself (#20, migration 083), from `is_echo` webhook events. They are kept
+-- apart from instagram_inbox_messages, which holds inbound messages only, so no window, ledger, label rule, reply wait,
+-- follow confirmation, kept DM, DM trigger, handoff, report or inbox list ever reads them; only the conversation view
+-- shows them. A row is stored under the inbound storage gate (active, inbox_enabled, inbox_enabled_at<=message_at).
+-- An echo of a message the service sent (its message_id is a provider_message_id of a send table) is stored too, and
+-- the conversation view leaves it out at read time, so the order in which the echo and the send's ID arrive does not
+-- matter. recipient_id is the person's messaging sender ID, the conversation key of the inbox. An attachment keeps only
+-- its type and optional title, never a media URL or media ID. An unsend of the echo clears text and attachments
+-- and sets deleted_at; an unsend that arrives first stores a 'deleted' row so the late echo stores no content. An
+-- unsend that names no recipient stores that row with a NULL recipient_id, which no conversation reads, and the late
+-- echo fills in its recipient and gives the row a new ID, so it enters the conversation in ID order. Server roles
+-- never delete rows; the deletion functions do (person deletion by the dm_recipient identity).
+CREATE TABLE IF NOT EXISTS instagram_inbox_echoes (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  workspace_id uuid NOT NULL,
+  connection_id uuid NOT NULL,
+  recipient_id text CHECK(recipient_id ~ '^[0-9]{1,40}$'),
+  message_id text NOT NULL CHECK(length(message_id) BETWEEN 1 AND 512),
+  text text NOT NULL CHECK(length(text)<=10000),
+  kind text NOT NULL CHECK(kind IN ('text','attachment','unsupported','deleted')),
+  attachments jsonb,
+  message_at timestamptz NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT now(),
+  deleted_at timestamptz,
+  FOREIGN KEY(connection_id,workspace_id) REFERENCES instagram_connections(id,workspace_id),
+  UNIQUE(connection_id,message_id),
+  CONSTRAINT instagram_inbox_echoes_content CHECK(
+    (attachments IS NULL OR (jsonb_typeof(attachments)='array' AND jsonb_array_length(attachments) BETWEEN 1 AND 10))
+    AND (kind<>'attachment' OR attachments IS NOT NULL OR deleted_at IS NOT NULL)
+    AND (kind NOT IN ('attachment','unsupported','deleted') OR text='')
+    AND (kind<>'deleted' OR deleted_at IS NOT NULL)
+    AND (deleted_at IS NULL OR (text='' AND attachments IS NULL))
+    AND (recipient_id IS NOT NULL OR kind='deleted')
+  )
+);
+CREATE INDEX IF NOT EXISTS instagram_inbox_echoes_conversation_idx
+  ON instagram_inbox_echoes(workspace_id,connection_id,recipient_id,id DESC);
 
 -- A text DM or confirmation postback that matched nothing while a private reply of the same connection
 -- was being sent (#108). That reply's recipient is recorded only after the send returns, so the DM is
@@ -2133,6 +2174,9 @@ BEGIN
   DELETE FROM public.instagram_inbox_messages WHERE workspace_id=p_workspace AND connection_id=p_connection;
   GET DIAGNOSTICS affected = ROW_COUNT;
   deleted := deleted || jsonb_build_object('instagram_inbox_messages', affected);
+  DELETE FROM public.instagram_inbox_echoes WHERE workspace_id=p_workspace AND connection_id=p_connection;
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  deleted := deleted || jsonb_build_object('instagram_inbox_echoes', affected);
   DELETE FROM public.instagram_unmatched_replies WHERE workspace_id=p_workspace AND connection_id=p_connection;
   GET DIAGNOSTICS affected = ROW_COUNT;
   deleted := deleted || jsonb_build_object('instagram_unmatched_replies', affected);
@@ -2480,6 +2524,11 @@ BEGIN
   WHERE workspace_id=p_workspace AND connection_id=p_connection AND recipient_id=ANY(recipients);
   GET DIAGNOSTICS affected = ROW_COUNT;
   deleted := deleted || jsonb_build_object('instagram_inbox_messages', affected);
+  -- The messages the account sent the person from the Instagram app, keyed by the messaging sender ID like the inbox.
+  DELETE FROM public.instagram_inbox_echoes
+  WHERE workspace_id=p_workspace AND connection_id=p_connection AND recipient_id=ANY(recipients);
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  deleted := deleted || jsonb_build_object('instagram_inbox_echoes', affected);
   -- A kept DM's sender is the DM recipient a reply reaches, so it is keyed like the inbox.
   DELETE FROM public.instagram_unmatched_replies
   WHERE workspace_id=p_workspace AND connection_id=p_connection AND sender_id=ANY(recipients);
@@ -2780,6 +2829,9 @@ BEGIN
   DELETE FROM public.instagram_inbox_messages WHERE workspace_id=p_workspace;
   GET DIAGNOSTICS affected = ROW_COUNT;
   deleted := deleted || jsonb_build_object('instagram_inbox_messages', affected);
+  DELETE FROM public.instagram_inbox_echoes WHERE workspace_id=p_workspace;
+  GET DIAGNOSTICS affected = ROW_COUNT;
+  deleted := deleted || jsonb_build_object('instagram_inbox_echoes', affected);
   DELETE FROM public.instagram_unmatched_replies WHERE workspace_id=p_workspace;
   GET DIAGNOSTICS affected = ROW_COUNT;
   deleted := deleted || jsonb_build_object('instagram_unmatched_replies', affected);

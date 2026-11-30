@@ -31,12 +31,17 @@ export const opensWindow = (message: InstagramMessage): boolean => !message.conf
 export const reachesAutomation = (message: InstagramMessage): boolean => message.content === undefined;
 
 const digits = (value: unknown): value is string => typeof value === "string" && /^\d+$/.test(value);
-const validMid = (mid: unknown): mid is string => typeof mid === "string" && mid.length > 0 && mid.length <= 512 && !mid.includes("\u0000");
+export const validMid = (mid: unknown): mid is string => typeof mid === "string" && mid.length > 0 && mid.length <= 512 && !mid.includes("\u0000");
 
 const utf8Encoder = new TextEncoder();
-const utf8 = new TextDecoder("utf-8");
+// ignoreBOM keeps a leading U+FEFF, which PostgreSQL stores, so such a text passes the round trip.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 
-function readAttachments(value: unknown): InstagramAttachment[] {
+// Whether PostgreSQL can store the text as a jsonb or text value without failing the batch: no NUL, and no unpaired
+// surrogate, which becomes U+FFFD in UTF-8 and so fails the round trip.
+export const storableText = (text: string): boolean => !text.includes("\u0000") && utf8.decode(utf8Encoder.encode(text)) === text;
+
+export function readAttachments(value: unknown): InstagramAttachment[] {
   if (!Array.isArray(value)) return [];
   const attachments: InstagramAttachment[] = [];
   for (const item of value) {
@@ -46,7 +51,7 @@ function readAttachments(value: unknown): InstagramAttachment[] {
     const title = isRecord(item.payload) ? item.payload.title : undefined;
     // jsonb refuses NUL and an unpaired surrogate escape, which would roll back the whole webhook batch, so such a title
     // is dropped and the attachment kind is kept. An unpaired surrogate becomes U+FFFD in UTF-8, so it fails the round trip.
-    const keep = typeof title === "string" && title.length > 0 && [...title].length <= MAX_ATTACHMENT_TITLE && !title.includes("\u0000") && utf8.decode(utf8Encoder.encode(title)) === title;
+    const keep = typeof title === "string" && title.length > 0 && [...title].length <= MAX_ATTACHMENT_TITLE && storableText(title);
     attachments.push(keep ? { type, title } : { type });
   }
   return attachments;
@@ -62,6 +67,9 @@ export function parseMessageEvents(body: Uint8Array): InstagramMessage[] {
       if (!isRecord(event) || event.is_self === true || typeof event.timestamp !== "number" || !Number.isSafeInteger(event.timestamp) || event.timestamp <= 0) continue;
       const timestamp = new Date(event.timestamp);
       if (!Number.isFinite(timestamp.getTime())) continue;
+      // An echo (is_echo, a message the account sent) and an edit (message_edit) are not inbound DMs; parseMessageUpdates
+      // in message-updates.ts reads them. Both stay skipped here: an echo's sender is the account, and an edit event has
+      // no message or postback.
       // A deleted event (#20) may name only the message. When the envelope names the people, they must still be the
       // sender and this account, so a forged envelope cannot name another account as the sender.
       if (isRecord(event.message) && event.message.is_deleted === true) {

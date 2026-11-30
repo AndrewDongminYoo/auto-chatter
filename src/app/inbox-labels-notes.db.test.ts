@@ -682,6 +682,7 @@ test("migration 033 replays (with later deletion migrations), every deletion fun
     "078_active_contact_deletion_counts.sql",
     "080_api_keys.sql",
     "082_flow_api_starts.sql",
+    "083_inbox_echoes_edits.sql",
   ])
     await pool.query(await readFile(new URL(`../../db/migrations/${file}`, import.meta.url), "utf8"));
   assert.deepEqual(await functions(), current);

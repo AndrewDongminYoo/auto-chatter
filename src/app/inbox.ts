@@ -7,6 +7,7 @@ import { labelsJson, readConversationLabels } from "./inbox-labels.ts";
 import { dueLocalSql, readCallerReminder } from "./inbox-reminders.ts";
 import { refreshDmProfiles } from "./inbox-profiles.ts";
 import type { InstagramOAuthEnv } from "./instagram-oauth.ts";
+import { sentByServiceSql } from "../instagram/message-reads.ts";
 
 export async function setInbox(pool: Pool, user: User, id: string, input: unknown) {
   if (!isUuid(id) || !isRecord(input) || Object.keys(input).length !== 1 || typeof input.enabled !== "boolean") throw new ApiError(400, "invalid_inbox_setting");
@@ -205,7 +206,7 @@ export async function inboxMessages(pool: Pool, user: User, connection: string, 
   // through instagram_inbox_messages_latest_idx.
   const result = await pool.query(
     `SELECT m.*,latest.last_message_preview AS latest_preview,latest.last_message_kind AS latest_kind
-     FROM (SELECT id::text,message_id,text,kind,message_at,received_at,attachments,deleted_at FROM instagram_inbox_messages
+     FROM (SELECT id::text,message_id,text,kind,message_at,received_at,attachments,deleted_at,edit_count FROM instagram_inbox_messages
        WHERE workspace_id=$1 AND connection_id=$2 AND recipient_id=$3 AND ($4::numeric IS NULL OR id<$4::numeric)
        ORDER BY instagram_inbox_messages.id DESC LIMIT 51) m
      CROSS JOIN LATERAL (SELECT left(last.text,80) AS last_message_preview,
@@ -227,6 +228,26 @@ export async function inboxMessages(pool: Pool, user: User, connection: string, 
     label_set: await readConversationLabels(pool, workspace, connection, recipient),
     reminder: await readCallerReminder(pool, workspace, user.id, connection, recipient),
   };
+}
+
+// The messages the account sent the person from the Instagram app (#20), newest first by their own ID, 50 per page with
+// their own cursor. They are never mixed into the inbound messages above: the read position, the list and every count
+// read inbound IDs only. An echo of a message the service sent is left out at read time, whichever of the echo and the
+// send's provider_message_id was stored first, so a service send never shows twice.
+export async function inboxEchoes(pool: Pool, user: User, connection: string, recipient: string, query: URLSearchParams) {
+  if (!isUuid(connection) || !/^\d{1,40}$/.test(recipient) || [...query.keys()].some((key) => key !== "before" || query.getAll(key).length !== 1) || (query.has("before") && !/^[1-9]\d{0,18}$/.test(query.get("before")!))) throw new ApiError(400, "invalid_inbox_query");
+  const workspace = await workspaceFor(pool, user, "agent");
+  const owned = await pool.query("SELECT id FROM instagram_connections WHERE id=$1 AND workspace_id=$2", [connection, workspace]);
+  if (!owned.rowCount) throw new ApiError(404, "connection_not_found");
+  const result = await pool.query(
+    `SELECT e.id::text,e.message_id,e.text,e.kind,e.message_at,e.received_at,e.attachments,e.deleted_at FROM instagram_inbox_echoes e
+     WHERE e.workspace_id=$1 AND e.connection_id=$2 AND e.recipient_id=$3 AND ($4::numeric IS NULL OR e.id<$4::numeric)
+       AND NOT ${sentByServiceSql("e.connection_id", "e.message_id")}
+     ORDER BY e.id DESC LIMIT 51`,
+    [workspace, connection, recipient, query.get("before")],
+  );
+  const echoes = result.rows.slice(0, 50);
+  return { echoes, before: result.rows.length > 50 ? echoes.at(-1)!.id : null };
 }
 
 export async function inboxContext(pool: Pool, user: User, connection: string, recipient: string, query: URLSearchParams) {

@@ -24,7 +24,7 @@ import { beginInstagramOAuth, finishInstagramOAuth, type InstagramOAuthEnv } fro
 import { archiveContactSegment, createContactSegment, listContactSegments, listContacts, saveContactTags, saveContactAutomation, SEGMENT_REQUEST_BYTES, updateContactSegment } from "./contacts.ts";
 import { connectionMedia } from "./instagram-media.ts";
 import { connectionHealth } from "./instagram-connection-health.ts";
-import { setInbox, listInbox, inboxMessages, inboxContext } from "./inbox.ts";
+import { setInbox, listInbox, inboxMessages, inboxContext, inboxEchoes } from "./inbox.ts";
 import { archiveContactField, createContactField, listContactFields, saveContactFieldValue } from "./contact-fields.ts";
 import { recordConsentEvent } from "./channel-consent.ts";
 import { deleteConnectionData, listDataDeletions } from "./data-deletion.ts";
@@ -314,6 +314,8 @@ export async function appApi(
       const handoff = /^\/api\/connections\/([a-f0-9-]+)\/inbox\/(\d+)\/handoff$/.exec(url.pathname);
       if (handoff && request.method === "GET") return json(await inboxHandoff(pool, user, handoff[1]!, handoff[2]!, url.searchParams));
       if (handoff && request.method === "PUT") return json(await saveInboxHandoff(pool, user, handoff[1]!, handoff[2]!, url.searchParams, await readJson(request)));
+      const echoes = /^\/api\/connections\/([a-f0-9-]+)\/inbox\/(\d+)\/echoes$/.exec(url.pathname);
+      if (echoes && request.method === "GET") return json(await inboxEchoes(pool, user, echoes[1]!, echoes[2]!, url.searchParams));
       const context = /^\/api\/connections\/([a-f0-9-]+)\/inbox\/(\d+)\/context$/.exec(url.pathname);
       if (context && request.method === "GET") return json(await inboxContext(pool, user, context[1]!, context[2]!, url.searchParams));
       const inbox = /^\/api\/connections\/([a-f0-9-]+)\/inbox(?:\/(\d+))?$/.exec(url.pathname);

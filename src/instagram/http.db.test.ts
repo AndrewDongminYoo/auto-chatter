@@ -404,3 +404,29 @@ test("a wrongly signed or unsigned read or DM body stores no read and no last in
   for (const body of [event("read"), event("message")]) assert.equal((await signedPost(body)).status, 200);
   assert.deepEqual(await counts(), { reads: 1, inbound: 1 });
 });
+
+test("a signed body with a DM, its edit and an echo stores the edited DM and the echo apart, and opens one window (#20)", async () => {
+  await pool.query("UPDATE instagram_connections SET inbox_enabled=true,inbox_enabled_at=now()-interval '1 day' WHERE id=$1", [connectionId]);
+  const now = Date.now();
+  const body = JSON.stringify({
+    object: "instagram",
+    entry: [
+      {
+        id: "account-1",
+        time: now,
+        messaging: [
+          { sender: { id: "900" }, recipient: { id: "account-1" }, timestamp: now - 3000, message: { mid: "dm-mid", text: "typo" } },
+          { sender: { id: "900" }, recipient: { id: "account-1" }, timestamp: now - 2000, message_edit: { mid: "dm-mid", text: "fixed", num_edit: 1 } },
+          { sender: { id: "account-1" }, recipient: { id: "900" }, timestamp: now - 1000, message: { mid: "echo-mid", is_echo: true, text: "from the app" } },
+        ],
+      },
+    ],
+  });
+  assert.equal((await signedPost(body)).status, 200);
+  const stored = await pool.query(
+    `SELECT (SELECT jsonb_agg(jsonb_build_array(message_id,text,edit_count)) FROM instagram_inbox_messages) AS inbound,
+       (SELECT jsonb_agg(jsonb_build_array(message_id,recipient_id,text)) FROM instagram_inbox_echoes) AS echoes,
+       (SELECT jsonb_agg(recipient_id) FROM instagram_dm_last_inbound) AS window`,
+  );
+  assert.deepEqual(stored.rows[0], { inbound: [["dm-mid", "fixed", 1]], echoes: [["echo-mid", "900", "from the app"]], window: ["900"] });
+});

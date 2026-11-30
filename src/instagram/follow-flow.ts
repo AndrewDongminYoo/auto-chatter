@@ -50,7 +50,8 @@ export async function ingestMessages(pool: Pool, messages: readonly InstagramMes
 // ID, because the connection is not read yet. The locks are taken before every other lock of the transaction and in
 // key order, so a transaction waiting for one holds only message locks that sort before it and cannot close a cycle.
 // The ordered subquery is not flattened, so the locks are taken in that order.
-async function lockMessageIds(client: PoolClient, messages: readonly InstagramMessage[]): Promise<void> {
+// message-updates.ts takes the same locks for edits and echoes, so an edit waits for a delivery of its original.
+export async function lockMessageIds(client: PoolClient, messages: readonly { accountId: string; messageId: string }[]): Promise<void> {
   await client.query(
     `SELECT pg_advisory_xact_lock(hashtextextended('instagram-message:' || m.account_id || ':' || m.message_id, 0))
      FROM (SELECT DISTINCT account_id,message_id FROM unnest($1::text[],$2::text[]) AS input(account_id,message_id)
