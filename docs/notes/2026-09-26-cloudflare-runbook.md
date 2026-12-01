@@ -957,11 +957,12 @@ ORDER BY 1,2,3;
 2026-11-30에 정한 목표와 담당:
 
 - RPO 24시간, RTO 4시간입니다. RTO에는 새 Supabase 프로젝트 준비, 복구, Hyperdrive 연결 변경, secret 등록, 배포가 들어갑니다.
-- RPO는 Supabase 프로젝트의 일일 백업에 기댑니다. 운영 프로젝트의 플랜과 백업 주기는 아직 확인하지 않았으므로, 확인하기 전까지 데이터에 대한 보장은 migration 직전에 뜬 `public` 덤프뿐입니다.
+- 운영 Supabase 프로젝트는 2026-12-01부터 Pro 플랜이 아니므로 플랫폼의 프로젝트 백업에 기댈 수 없습니다. RPO는 직접 뜨는 `public` 덤프와 `auth` 덤프로만 지킵니다.
+- 2026-12-01 기준으로 RPO 24시간은 지켜지지 않습니다. 매일 도는 백업 작업이 아직 없고, 덤프는 migration 직전과 수동 실행 때만 생깁니다. 마지막 `public` 덤프는 2026-11-30, 마지막 `auth` 덤프는 2026-12-01입니다.
 - `TOKEN_ENCRYPTION_KEY`의 보관 담당자는 운영자 한 명이고, 사본은 비밀번호 관리자에 둡니다. 키가 없으면 복구한 DB의 토큰을 열 수 없어 모든 계정을 다시 연결해야 합니다. 키를 바꾸면 비밀번호 관리자의 사본도 같은 날 바꿉니다.
 
 migration마다 뜨는 백업은 `pg_dump -Fc --schema=public`이며 Supabase의 `auth` 스키마(로그인 사용자)는 들어 있지 않습니다.
-이 백업만으로는 데이터와 스키마를 되살릴 수 있지만, 대시보드 로그인 계정은 되살릴 수 없습니다. `workspace_members.user_id`가 가리키는 사용자는 Supabase 프로젝트의 백업으로 복구하거나 같은 이메일로 다시 가입한 뒤 [작업 공간 소유자 지정](../../deploy/assign-workspace-owner.sql)으로 다시 묶어야 합니다.
+이 백업만으로는 데이터와 스키마를 되살릴 수 있지만, 대시보드 로그인 계정은 되살릴 수 없습니다. `workspace_members.user_id`가 가리키는 사용자는 아래 [로그인 사용자 백업](#로그인-사용자-백업)으로 복구하거나, 같은 이메일로 다시 가입한 뒤 [작업 공간 소유자 지정](../../deploy/assign-workspace-owner.sql)으로 다시 묶어야 합니다.
 분리된 환경에 복구할 때는 발송을 켜지 않고, 운영 데이터가 들어 있으므로 훈련이 끝나면 그 클러스터를 지웁니다.
 
 1. PostgreSQL 17 클러스터를 새로 만들고 덤프가 참조하는 역할 `auto_chatter_server`, `anon`, `authenticated`, `service_role`, `supabase_admin`을 `NOLOGIN`으로 만듭니다. 없으면 기본 권한 복구에서 멈춥니다.
@@ -979,6 +980,29 @@ migration마다 뜨는 백업은 `pg_dump -Fc --schema=public`이며 Supabase의
 - `db/schema.sql`로 만든 DB와의 차이는 세 가지뿐이었습니다. 나중에 추가한 열의 순서, `AND`를 묶는 괄호만 다른 CHECK 식 3개, 그리고 운영에만 있는 Supabase 기본 권한(스키마 `USAGE`, 기본 권한, 함수 5개의 API 역할 실행 권한)입니다. 함수, 트리거, 정책, 인덱스의 본문은 같았습니다.
 - 토큰 복호화는 확인하지 않았습니다. 운영 `TOKEN_ENCRYPTION_KEY`를 로컬로 꺼내지 않았기 때문입니다.
 - 실제 장애 복구 시간에는 새 Supabase 프로젝트 준비, Hyperdrive 연결 변경, secret 등록, 배포, 로그인 사용자 복구가 더해지며 이번 훈련은 그 시간을 재지 않았습니다.
+
+#### 로그인 사용자 백업
+
+관리자 계정(`postgres.<project_ref>`)으로 Session pooler에 `sslmode=verify-full`로 접속하면 `auth` 스키마를 읽고 덤프할 수 있습니다.
+`auth` 객체의 소유자는 `supabase_auth_admin`이므로 소유자와 권한은 덤프하지 않습니다.
+덤프는 다른 백업과 같이 `deploy/secrets/backups/<날짜>-auth/`에 두고, 비밀번호 해시가 들어 있으므로 파일 권한을 600으로 둡니다.
+
+1. 데이터: `pg_dump -Fc --data-only --table=auth.users --table=auth.identities`.
+2. 구조: `pg_dump --schema-only --schema=auth --no-owner --no-privileges`. 복구 시험에 쓰고, 덤프를 뜬 시점의 `auth` 버전을 남기기 위해 같은 디렉터리에 둡니다.
+3. 버전: `SELECT max(version) FROM auth.schema_migrations`를 덤프 옆에 적습니다.
+
+`users`와 `identities`만 덤프하는 이유는 2026-12-01 운영 조회에서 `mfa_factors`, `sso_providers`, `saml_providers`, `one_time_tokens`가 모두 0행이었기 때문입니다.
+세션(`sessions` 5행)과 refresh token은 다시 로그인하면 새로 생기므로 덤프하지 않습니다.
+MFA나 SSO를 켜면 해당 테이블을 데이터 덤프에 추가합니다.
+
+복구 시험은 일회용 클러스터에서 합니다: 구조 덤프를 적용하고, 데이터 덤프를 `pg_restore --data-only --no-owner --exit-on-error`로 넣은 뒤, 운영과 복구본에서 같은 지문을 비교합니다.
+지문은 테이블별 행 수와, ID 순으로 정렬해 이은 문자열의 `md5`입니다(`users`는 ID·이메일·비밀번호 해시, `identities`는 ID·사용자 ID·provider).
+
+2026-12-01 결과(`auth` 버전 `20261116120000`):
+
+- 구조 적용과 데이터 복구가 오류 없이 끝났고, `users` 2행과 `identities` 2행의 지문이 운영과 같았습니다.
+- 운영 `workspace_members` 3행 중 1행(혼자인 작업 공간의 owner)은 운영에서도 `auth.users`에 사용자가 없습니다. 복구본도 같은 상태이므로 비교 기준은 "멤버 3명 중 2명이 로그인 사용자와 이어짐"입니다.
+- 이 시험은 덤프가 빠짐없고 운영과 같다는 것만 보여 줍니다. 새 Supabase 프로젝트에는 그 프로젝트의 auth 서버 버전에 맞는 `auth` 스키마가 이미 있고, 관리자 계정이 `auth.users`에 행을 넣을 수 있는지도 확인하지 않았습니다. 새 프로젝트에 넣는 시험은 아직 하지 않았습니다.
 
 ## 6. 운영 로그와 경보
 
