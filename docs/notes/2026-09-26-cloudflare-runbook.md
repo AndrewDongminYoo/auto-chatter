@@ -952,6 +952,34 @@ ORDER BY 1,2,3;
 #61 이전 Worker 버전은 v2 봉투를 읽지 못합니다. 이 코드가 배포된 뒤 새로 연결하거나 갱신한 토큰과 새로 만든 서명 키는 v2이므로, 그 이전 버전으로 `wrangler rollback`하면 해당 계정의 발송과 웹훅 서명이 실패합니다. 저장된 값은 그대로이므로 #61 이후 버전으로 다시 배포하면 복구됩니다.
 4단계 이전에 만든 Worker 버전으로는 `wrangler rollback`하지 않습니다. 되돌린 버전이 그 버전에 묶인 이전 secret 값을 쓰는지는 2026-11-24 Cloudflare 문서에서 확인하지 못했고, 그렇다면 새 키로 봉인한 행을 모두 열 수 없습니다. 코드를 되돌려야 하면 되돌릴 커밋을 지금 secret 그대로 다시 배포합니다.
 
+### 백업 복구 훈련
+
+2026-11-30에 정한 목표와 담당:
+
+- RPO 24시간, RTO 4시간입니다. RTO에는 새 Supabase 프로젝트 준비, 복구, Hyperdrive 연결 변경, secret 등록, 배포가 들어갑니다.
+- RPO는 Supabase 프로젝트의 일일 백업에 기댑니다. 운영 프로젝트의 플랜과 백업 주기는 아직 확인하지 않았으므로, 확인하기 전까지 데이터에 대한 보장은 migration 직전에 뜬 `public` 덤프뿐입니다.
+- `TOKEN_ENCRYPTION_KEY`의 보관 담당자는 운영자 한 명이고, 사본은 비밀번호 관리자에 둡니다. 키가 없으면 복구한 DB의 토큰을 열 수 없어 모든 계정을 다시 연결해야 합니다. 키를 바꾸면 비밀번호 관리자의 사본도 같은 날 바꿉니다.
+
+migration마다 뜨는 백업은 `pg_dump -Fc --schema=public`이며 Supabase의 `auth` 스키마(로그인 사용자)는 들어 있지 않습니다.
+이 백업만으로는 데이터와 스키마를 되살릴 수 있지만, 대시보드 로그인 계정은 되살릴 수 없습니다. `workspace_members.user_id`가 가리키는 사용자는 Supabase 프로젝트의 백업으로 복구하거나 같은 이메일로 다시 가입한 뒤 [작업 공간 소유자 지정](../../deploy/assign-workspace-owner.sql)으로 다시 묶어야 합니다.
+분리된 환경에 복구할 때는 발송을 켜지 않고, 운영 데이터가 들어 있으므로 훈련이 끝나면 그 클러스터를 지웁니다.
+
+1. PostgreSQL 17 클러스터를 새로 만들고 덤프가 참조하는 역할 `auto_chatter_server`, `anon`, `authenticated`, `service_role`, `supabase_admin`을 `NOLOGIN`으로 만듭니다. 없으면 기본 권한 복구에서 멈춥니다.
+2. `ENCODING 'UTF8' TEMPLATE template0`으로 DB를 만들고 빈 `public` 스키마를 지웁니다(`DROP SCHEMA public`). 덤프가 `CREATE SCHEMA public`을 담고 있어서 지우지 않으면 첫 항목에서 멈춥니다.
+3. `pg_restore --exit-on-error --single-transaction -d <대상>`으로 복구합니다.
+4. 복구한 DB를 그 백업을 뜬 직전의 운영 조회 값과 비교합니다: 삭제 함수 세 개의 `md5(pg_get_functiondef(...))`, 주요 테이블 행 수, 모든 테이블의 RLS, 서버 역할의 DELETE 권한 0개, 토큰 봉투의 버전.
+5. 백업 뒤에 적용한 migration이 있으면 `deploy/migrate-multi-user.sql`을 복구본에 실행하고, 결과를 적용 후 운영 조회 값과 비교합니다.
+6. 같은 클러스터에 `db/schema.sql`과 `deploy/supabase-access.sql`을 한 트랜잭션으로 적용한 DB를 만들고, 두 DB의 `pg_dump --schema-only --schema=public --no-owner`를 줄 단위로 정렬해 비교합니다.
+
+2026-11-30 훈련 결과(백업 `2026-11-30-migration-083/public-pre-083.dump`, 로컬 일회용 클러스터):
+
+- 복구 1초, migration 실행기 재생 1초 미만. 오류 없이 끝났습니다.
+- 복구본은 083 적용 전 운영 조회 값과 같았습니다: 삭제 함수 md5 세 개, 수신 메시지 25건, 테이블 66개 모두 RLS, 서버 역할 DELETE 0개, `anon` 조회 0개, 토큰 봉투 `v2.` 1개, 대기·발송 중·`unknown` 발송 행 0건.
+- 실행기를 재생한 뒤에는 083 적용 후 운영 조회 값과 같았습니다: 삭제 함수 md5 세 개, `instagram_inbox_echoes`를 포함한 테이블 67개 모두 RLS, 서버 역할 DELETE 0개.
+- `db/schema.sql`로 만든 DB와의 차이는 세 가지뿐이었습니다. 나중에 추가한 열의 순서, `AND`를 묶는 괄호만 다른 CHECK 식 3개, 그리고 운영에만 있는 Supabase 기본 권한(스키마 `USAGE`, 기본 권한, 함수 5개의 API 역할 실행 권한)입니다. 함수, 트리거, 정책, 인덱스의 본문은 같았습니다.
+- 토큰 복호화는 확인하지 않았습니다. 운영 `TOKEN_ENCRYPTION_KEY`를 로컬로 꺼내지 않았기 때문입니다.
+- 실제 장애 복구 시간에는 새 Supabase 프로젝트 준비, Hyperdrive 연결 변경, secret 등록, 배포, 로그인 사용자 복구가 더해지며 이번 훈련은 그 시간을 재지 않았습니다.
+
 ## 6. 운영 로그와 경보
 
 지표·경보·로그 형식의 계약은 [운영 지표·경보 명세](../specs/2026-10-01-operations-health.md)가 소유합니다.
