@@ -14,6 +14,8 @@
 3. 관리자 연결에서 트랜잭션을 열고 `SELECT public.delete_workspace_data('<workspace>', '<운영자 사용자 ID>');`를 실행한 뒤, 반환된 건수와 `owner_user_id`를 확인하고 커밋합니다.
 4. 요청한 소유자인 `owner_user_id`의 Supabase Auth 사용자만 Supabase 대시보드의 Authentication 화면이나 관리자 API로 삭제합니다. 이 단계는 서버 코드가 아니라 운영자가 수행합니다.
    `member_user_ids`의 다른 멤버는 작업 공간에서만 빠지며, 본인이 요청하지 않은 로그인 계정은 삭제하지 않습니다.
+   2026-12-01부터 운영 프로젝트는 Auth 감사 기록을 `auth.audit_log_entries`에도 씁니다. Auth 사용자를 삭제한 뒤 관리자 연결에서 `DELETE FROM auth.audit_log_entries WHERE payload::text LIKE '%<owner_user_id>%' OR payload::text ILIKE '%<로그인 이메일>%'`를 실행하고, 같은 조건의 `count(*)`가 0인지 확인합니다.
+   사용자 삭제 자체도 `user_deleted` 기록을 남기므로 이 삭제는 사용자 삭제 뒤에 합니다. 관리자 계정(`postgres`)은 이 테이블의 DELETE 권한이 있습니다.
 5. 관리자 연결에서 `SELECT workspace_id FROM workspace_members WHERE user_id = '<owner_user_id>'`가 아무 행도 반환하지 않는지 확인합니다.
    요청자가 대시보드를 연 상태에서 3번과 4번 사이에 새로고침하면 `POST /api/workspace`가 새 작업 공간을 만들 수 있기 때문입니다. 행이 있으면 그 작업 공간에도 3번을 실행합니다.
    4번 뒤에는 모든 API 요청이 Supabase `/user`로 세션을 다시 확인하므로(`src/app/api.ts`의 `auth.user`) 삭제된 사용자는 더 이상 작업 공간을 만들 수 없습니다.
