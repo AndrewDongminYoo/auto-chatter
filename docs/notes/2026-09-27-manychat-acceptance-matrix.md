@@ -78,10 +78,10 @@
   - 공급자·실계정: 2026-11-28 운영 화면에서 차단 사유, 답장 가능 시각, 요청 중, 발송 대기, Meta 접수와 처리 기록 확인과 화면 승인([실계정 검증](2026-11-28-live-manual-reply-verification.md))
   - 운영 완료: 2026-11-28 완료(#19 닫음)
 - [#20](https://github.com/AndrewDongminYoo/auto-chatter/issues/20) Instagram 첨부·발신 echo·수정·삭제·전달 이벤트 처리
-  - 현재 코드: 첨부(종류와 제목만 저장, 미디어 URL과 파일은 저장하지 않음), 지원하지 않는 메시지, 보낸 사람의 취소 수신 구현(#412, migration 079, [설계](../specs/2026-11-26-instagram-inbox-attachments-design.md)); 공유 게시물 제목 줄이기(#413); 발신 echo 저장·표시와 수신 DM 수정 반영(migration 083, [설계](../specs/2026-11-30-instagram-inbox-echoes-edits.md)), 운영 미적용
+  - 현재 코드: 첨부(종류와 제목만 저장, 미디어 URL과 파일은 저장하지 않음), 지원하지 않는 메시지, 보낸 사람의 취소 수신 구현(#412, migration 079, [설계](../specs/2026-11-26-instagram-inbox-attachments-design.md)); 공유 게시물 제목 줄이기(#413); 발신 echo 저장·표시와 수신 DM 수정 반영(#424, migration 083, [설계](../specs/2026-11-30-instagram-inbox-echoes-edits.md))
   - 로컬 증거: 단위·DB·workerd 테스트(취소가 원본보다 먼저 오는 순서 포함); echo·수정은 단위·DB·workerd 테스트(수정 순서·중복·원본 없음·취소된 원본·텍스트 아닌 원본, echo 봉투 검사, 서비스 발송과의 양방향 중복 제거, 창·원장·자동화 제외)
-  - 공급자·실계정: 2026-11-26 운영 인박스에서 사진·게시물 공유·스티커·GIF·릴스 공유·음성 메시지·한 번 보기 사진의 첨부 표시와 텍스트 취소 표시 확인; 지원하지 않는 메시지는 실계정으로 재현하지 못함; echo와 수정 이벤트의 실계정 payload와 구독 필드는 확인하지 않음
-  - 운영 완료: migration 079 운영 적용과 Worker `f88c36a7` 배포(공개 smoke 34/34); migration 083과 echo·수정 코드는 운영 적용 전
+  - 공급자·실계정: 2026-11-26 운영 인박스에서 사진·게시물 공유·스티커·GIF·릴스 공유·음성 메시지·한 번 보기 사진의 첨부 표시와 텍스트 취소 표시 확인; 지원하지 않는 메시지는 실계정으로 재현하지 못함; 2026-12-01 구독 필드를 바꾸지 않은 채 Instagram 앱에서 보낸 DM의 echo 저장·표시와 받은 DM 수정의 본문 교체·"수정됨 1회" 표시 확인, 어느 구독 필드로 왔는지는 확인하지 못함([운영 적용](../specs/2026-11-30-instagram-inbox-echoes-edits.md#운영-적용))
+  - 운영 완료: migration 079 운영 적용과 Worker `f88c36a7` 배포(공개 smoke 34/34); 2026-11-30 migration 083 운영 적용과 `a9b8a13` 수동 배포(Worker `b21ea3ae`, 앱 검수 기간이라 `SEND_ENABLED=true`, 공개 smoke 35/35), 2026-12-01 완료(#20 닫음)
 - [#21](https://github.com/AndrewDongminYoo/auto-chatter/issues/21) 작업 공간 초대·역할·멤버 제거와 서버 권한 검사
   - 현재 코드: 역할·서버 권한 검사(PR #96)와 초대·멤버 관리(PR #102) 구현
   - 로컬 증거: [역할·초대 계약](../specs/2026-09-30-workspace-roles.md) 단위·DB·Cloudflare 로컬 테스트, [초대 화면](2026-09-30-workspace-invites-ui-verification.md) 로컬 브라우저 확인

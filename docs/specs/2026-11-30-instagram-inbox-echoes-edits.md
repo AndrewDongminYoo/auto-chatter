@@ -89,3 +89,22 @@ Cloudflare Worker는 수신 DM의 깨우기 뒤, 읽음 저장 앞에서 처리�
 - 배포, 운영 migration 적용, 구독 필드 변경, 실계정 확인. Meta 앱 검수 기간에는 Deploy workflow가 꺼져 있고, 이 PR은 `wrangler.json`의 `SEND_ENABLED`를 바꾸지 않습니다.
 - 계정 주인이 Instagram 앱에서 답장했을 때 자동화를 멈추는 기능.
 - 스토리 답장과 스토리 멘션(#294).
+
+## 운영 적용
+
+2026-11-30에 운영 DB 조회·백업·적용과 배포를 승인받아 진행했습니다.
+
+- 05:56:45Z 사전 조회에서 `instagram_inbox_echoes` 테이블, `edit_count` 열, `instagram_inbox_messages_edit` 제약이 모두 없었고 수신 메시지는 25건이었습니다.
+- Git에서 제외된 `deploy/secrets/backups/2026-11-30-migration-083/public-pre-083.dump`에 `public` 스키마를 저장했습니다(456,556바이트, SHA-256 `73edfcd417fd4686fbe1a6c12dbd7964f7716856b523db65ec2d165c638ddc15`, 목록 항목 810개).
+- 05:57:09Z에 `deploy/migrate-multi-user.sql`을 관리자 연결로 실행했고 오류 없이 `COMMIT`으로 끝났습니다.
+- 사후 조회에서 새 테이블·열·제약을 확인했습니다. 서버 역할은 새 테이블에 SELECT·INSERT·UPDATE만 있고 DELETE는 없으며, RLS가 켜져 있고 시퀀스 사용 권한이 있습니다. 삭제 함수 세 개의 정의가 바뀌었고 수신 메시지는 25건 그대로였습니다.
+- 앱 검수 기간이라 Deploy workflow가 꺼져 있어, 05:57:42Z에 `a9b8a13`을 `--var SEND_ENABLED:true`로 수동 배포했습니다(버전 `b21ea3ae`, `INSTAGRAM_PUBLIC_CONNECT_ENABLED=false`). 공개 smoke 35/35가 통과했고, 정기 작업 12단계가 05:58Z에 모두 성공했으며 켜진 경보는 없었습니다.
+
+### 실계정 확인
+
+구독 필드(`comments`, `messages`, `messaging_postbacks`, `messaging_seen`)를 바꾸지 않은 채 2026-12-01에 확인했습니다.
+
+- 연결한 계정이 Instagram 앱에서 테스트 계정에 텍스트 DM을 보냈습니다. 02:32:34Z에 보낸 echo가 2초 뒤 `instagram_inbox_echoes`에 `text` 행으로 저장되었고, 서비스 발송으로 분류되지 않았습니다. 인박스 대화에 "Instagram 앱에서 보냄"으로 표시되었습니다.
+- 테스트 계정이 보낸 DM을 한 번 수정했습니다. 새 행 없이 원래 행(02:33:24Z)의 `edit_count`가 1이 되었고, 대화에 바뀐 본문과 "수정됨 1회"가 표시되었습니다.
+- 두 이벤트가 어느 구독 필드로 왔는지는 서비스가 원문 페이로드를 저장하지 않아 확인하지 못했습니다. 위 네 필드만으로 들어온다는 것은 확인했습니다.
+- 서비스가 보낸 메시지의 echo가 화면에서 빠지는 동작은 실계정으로 만들지 않았고 DB·workerd 테스트가 다룹니다.
