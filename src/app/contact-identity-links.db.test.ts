@@ -5,6 +5,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { Pool, type PoolClient } from "pg";
 import { appApi } from "./api.ts";
 import { deliveryRecipientOptedOut, recordChannelConsentEvent } from "../instagram/channel-consent.ts";
+import { ingestMessages } from "../instagram/follow-flow.ts";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required for database tests");
@@ -168,6 +169,46 @@ test("identity confirmation and detachment preserve original conversations and e
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM private_reply_outbox WHERE status='sent'")).rows[0].n, 1);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM instagram_inbox_messages")).rows[0].n, 1);
 });
+
+test("identity API changes affect new ledger entries without changing recorded activity", async () => {
+  // The ledger has no foreign keys, so truncating workspaces leaves its rows in place.
+  await pool.query("TRUNCATE active_contacts");
+  await pool.query("UPDATE instagram_connections SET active=true WHERE id=$1", [connection]);
+  const receive = (messageId: string, at: string) => ingestMessages(pool, [{ accountId: "100", senderId: "200", messageId, text: "hello", timestamp: new Date(at) }]);
+  const ledger = async () =>
+    (await pool.query<{ row: { billing_month: string; person_key_kind: string; person_key: string | null } }>("SELECT to_jsonb(ledger) AS row FROM active_contacts ledger WHERE workspace_id=$1 AND connection_id=$2 ORDER BY billing_month,id", [workspace, connection])).rows.map(
+      ({ row }) => row,
+    );
+
+  // Use distinct billing months to observe the key of each new entry even when the recipient is the same.
+  await receive("before-confirm", "2026-01-15T00:00:00Z");
+  const beforeConfirmation = await ledger();
+  assert.deepEqual(
+    beforeConfirmation.map((row) => [row.billing_month, row.person_key_kind, row.person_key]),
+    [["2026-01-01", "dm_recipient", "200"]],
+  );
+  await ok(confirm());
+  assert.deepEqual(await ledger(), beforeConfirmation);
+
+  await receive("after-confirm", "2026-02-15T00:00:00Z");
+  const beforeDetachment = await ledger();
+  assert.deepEqual(beforeDetachment.slice(0, -1), beforeConfirmation);
+  assert.deepEqual(
+    beforeDetachment.slice(-1).map((row) => [row.billing_month, row.person_key_kind, row.person_key]),
+    [["2026-02-01", "comment_sender", sender]],
+  );
+  await ok(detach());
+  assert.deepEqual(await ledger(), beforeDetachment);
+
+  await receive("after-detach", "2026-03-15T00:00:00Z");
+  const afterDetachment = await ledger();
+  assert.deepEqual(afterDetachment.slice(0, -1), beforeDetachment);
+  assert.deepEqual(
+    afterDetachment.slice(-1).map((row) => [row.billing_month, row.person_key_kind, row.person_key]),
+    [["2026-03-01", "dm_recipient", "200"]],
+  );
+});
+
 test("identity requests are idempotent without reverting a later version", async () => {
   const input = confirm();
   const first = await ok(input);

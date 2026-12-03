@@ -104,7 +104,7 @@
   - 운영 완료: 048·049와 새 화면 2026-10-17 운영 적용(`335968b`), 실사용 미검증; 2026-11-08 완료 조건을 코드·테스트와 대조해 이슈를 닫음
 - [#25](https://github.com/AndrewDongminYoo/auto-chatter/issues/25) 연락처 상세·동의 있는 식별자 연결·CSV 가져오기/내보내기
   - 현재 코드: 관리자 CSV 내보내기, 기존 연락처 태그 변경 사전 검사와 적용 구현. 연락처 상세 [PR #139](https://github.com/AndrewDongminYoo/auto-chatter/pull/139) 병합; 같은 연결의 공급자 근거에 대한 [운영자 확인·분리](../specs/2026-10-21-contact-identity-links.md) 로컬 구현·검증 및 화면 승인 완료, 2026-10-26 migration 062와 함께 운영 배포(`fb0e8b2`, 운영 화면·API 실행은 미확인). 임의 ID·여러 계정의 동일인 병합은 미구현([검증](2026-10-21-contact-identity-links-verification.md))
-  - 로컬 증거: [CSV 내보내기 검증](2026-10-04-contact-csv-export-verification.md)·[태그 사전 검사 검증](2026-10-17-contact-csv-preview-verification.md)·[태그 변경 적용 검증](2026-10-17-contact-csv-import-verification.md)
+  - 로컬 증거: [CSV 내보내기 검증](2026-10-04-contact-csv-export-verification.md)·[태그 사전 검사 검증](2026-10-17-contact-csv-preview-verification.md)·[태그 변경 적용 검증](2026-10-17-contact-csv-import-verification.md)·[연결 확인·분리와 활성 연락처 원장 검증](../specs/2026-10-21-contact-identity-links.md#원장과-재계산-정책)
   - 공급자·실계정: 미검증
   - 운영 완료: 연락처 상세·CSV 운영 배포(`4f79511`), 실사용 미검증. #17·#27 외부 검증과 #25 전체 완료 조건 유지
 - [#26](https://github.com/AndrewDongminYoo/auto-chatter/issues/26) 저장된 세그먼트 복합 조건·대상 미리보기·변경 감지
