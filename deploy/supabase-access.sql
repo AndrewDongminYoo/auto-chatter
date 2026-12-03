@@ -24,10 +24,28 @@ BEGIN
     END IF;
     EXECUTE format('REVOKE CREATE ON SCHEMA public FROM %I', server_role);
     EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', server_role);
+    -- These functions are called by inbox label CHECK constraints during server writes.
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.inbox_label_ids_valid(uuid[]), public.inbox_label_rule_keywords_valid(text[]) TO %I', server_role);
     EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE public.instagram_contact_identity_link_events_id_seq, public.channel_consent_events_id_seq, public.instagram_comment_events_id_seq, public.private_reply_outbox_id_seq, public.instagram_inbox_messages_id_seq, public.instagram_inbox_echoes_id_seq, public.instagram_inbox_notes_id_seq TO %I', server_role);
   END LOOP;
 END $$;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+
+-- Use the same application administrator for schema changes and access setup.
+-- Schema defaults are additive, so remove both the global and public-schema grants.
+ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+DO $$
+DECLARE api_role text;
+BEGIN
+  FOREACH api_role IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = api_role) THEN CONTINUE; END IF;
+    EXECUTE format('ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM %I', api_role);
+    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM %I', api_role);
+    EXECUTE format('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM %I', api_role);
+  END LOOP;
+END $$;
 
 DO $$
 DECLARE
@@ -260,7 +278,7 @@ DROP POLICY IF EXISTS server_update ON public.instagram_follow_messages;
 -- and only the deletion functions clear it. The send triggers and the ingestion paths write it through the ledger
 -- functions (the writer, the linked sender and the time zone check), which the API roles cannot execute.
 DO $$
-DECLARE server_role text; api_role text;
+DECLARE server_role text;
 BEGIN
   FOREACH server_role IN ARRAY ARRAY['auto_chatter_server','automations_app'] LOOP
     IF EXISTS (SELECT FROM pg_roles WHERE rolname=server_role) THEN
@@ -268,17 +286,12 @@ BEGIN
       EXECUTE format('GRANT EXECUTE ON FUNCTION public.active_contact_linked_sender(uuid,uuid,text), public.active_contact_time_zone_valid(text), public.record_active_contacts(uuid[],uuid[],text[],text[],timestamptz[],text[]) TO %I',server_role);
     END IF;
   END LOOP;
-  FOREACH api_role IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
-    IF EXISTS (SELECT FROM pg_roles WHERE rolname=api_role) THEN
-      EXECUTE format('REVOKE ALL ON FUNCTION public.active_contact_linked_sender(uuid,uuid,text), public.active_contact_time_zone_valid(text), public.record_active_contacts(uuid[],uuid[],text[],text[],timestamptz[],text[]) FROM %I',api_role);
-    END IF;
-  END LOOP;
 END $$;
 DROP POLICY IF EXISTS server_update ON public.active_contacts;
 
 -- Deletion evidence is written only by delete_connection_data; runtime roles may read it.
 DO $$
-DECLARE server_role text; api_role text;
+DECLARE server_role text;
 BEGIN
   FOREACH server_role IN ARRAY ARRAY['auto_chatter_server','automations_app'] LOOP
     IF EXISTS (SELECT FROM pg_roles WHERE rolname=server_role) THEN
@@ -286,56 +299,41 @@ BEGIN
       EXECUTE format('GRANT EXECUTE ON FUNCTION public.delete_connection_data(uuid,uuid,uuid,text) TO %I',server_role);
     END IF;
   END LOOP;
-  FOREACH api_role IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
-    IF EXISTS (SELECT FROM pg_roles WHERE rolname=api_role) THEN
-      EXECUTE format('REVOKE ALL ON FUNCTION public.delete_connection_data(uuid,uuid,uuid,text) FROM %I',api_role);
-    END IF;
-  END LOOP;
 END $$;
-REVOKE ALL ON FUNCTION public.delete_connection_data(uuid,uuid,uuid,text) FROM PUBLIC;
 DROP POLICY IF EXISTS server_insert ON public.data_deletion_records;
 DROP POLICY IF EXISTS server_update ON public.data_deletion_records;
 
 -- The cron removes expired OAuth states only through this function; server roles still have no table DELETE.
 DO $$
-DECLARE server_role text; api_role text;
+DECLARE server_role text;
 BEGIN
   FOREACH server_role IN ARRAY ARRAY['auto_chatter_server','automations_app'] LOOP
     IF EXISTS (SELECT FROM pg_roles WHERE rolname=server_role) THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION public.delete_expired_oauth_states() TO %I',server_role);
     END IF;
   END LOOP;
-  FOREACH api_role IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
-    IF EXISTS (SELECT FROM pg_roles WHERE rolname=api_role) THEN
-      EXECUTE format('REVOKE ALL ON FUNCTION public.delete_expired_oauth_states() FROM %I',api_role);
-    END IF;
-  END LOOP;
 END $$;
-REVOKE ALL ON FUNCTION public.delete_expired_oauth_states() FROM PUBLIC;
 
--- Person deletion is administrator-only: no runtime or API role may execute it.
+-- Person and workspace deletion are administrator-only.
 DO $$
 DECLARE any_role text;
 BEGIN
-  FOREACH any_role IN ARRAY ARRAY['auto_chatter_server','automations_app','anon','authenticated','service_role'] LOOP
+  FOREACH any_role IN ARRAY ARRAY['auto_chatter_server','automations_app'] LOOP
     IF EXISTS (SELECT FROM pg_roles WHERE rolname=any_role) THEN
-      EXECUTE format('REVOKE ALL ON FUNCTION public.delete_person_data(uuid,uuid,uuid,text,text) FROM %I',any_role);
+      EXECUTE format('REVOKE ALL ON FUNCTION public.delete_person_data(uuid,uuid,uuid,text,text), public.delete_workspace_data(uuid,uuid) FROM %I',any_role);
     END IF;
   END LOOP;
 END $$;
-REVOKE ALL ON FUNCTION public.delete_person_data(uuid,uuid,uuid,text,text) FROM PUBLIC;
 
--- Workspace deletion and its evidence are administrator-only: no runtime or API role may execute or read them.
+-- Workspace deletion evidence is administrator-only.
 ALTER TABLE public.workspace_deletion_records ENABLE ROW LEVEL SECURITY;
 DO $$
 DECLARE any_role text;
 BEGIN
   FOREACH any_role IN ARRAY ARRAY['auto_chatter_server','automations_app','anon','authenticated','service_role'] LOOP
     IF EXISTS (SELECT FROM pg_roles WHERE rolname=any_role) THEN
-      EXECUTE format('REVOKE ALL ON FUNCTION public.delete_workspace_data(uuid,uuid) FROM %I',any_role);
       EXECUTE format('REVOKE ALL ON TABLE public.workspace_deletion_records FROM %I',any_role);
     END IF;
   END LOOP;
 END $$;
-REVOKE ALL ON FUNCTION public.delete_workspace_data(uuid,uuid) FROM PUBLIC;
 REVOKE ALL ON TABLE public.workspace_deletion_records FROM PUBLIC;
