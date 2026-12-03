@@ -1,1 +1,2 @@
-severity=info
+enable=all
+source-path=SCRIPTDIR

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 prefix=${2:-dashboard-preview}
-if [[ $# -lt 1 || $# -gt 2 || ! $prefix =~ ^[A-Za-z0-9_-]+$ ]]; then
+if [[ $# -lt 1 || $# -gt 2 || ! ${prefix} =~ ^[A-Za-z0-9_-]+$ ]]; then
 	printf 'Usage: %s LOCAL_URL [SESSION_PREFIX]\n' "$0" >&2
 	exit 2
 fi
@@ -24,9 +24,9 @@ if ! command -v agent-browser >/dev/null; then
 	exit 2
 fi
 
-session="$prefix-$(node -e 'console.log(require("node:crypto").randomUUID())')"
+session="${prefix}-$(node -e 'console.log(require("node:crypto").randomUUID())')"
 # The timeout bounds an idle daemon even if the first client is interrupted during startup.
-browser=(agent-browser --idle-timeout 30s --session "$session" --allowed-domains "${target%%$'\n'*}")
+browser=(agent-browser --idle-timeout 30s --session "${session}" --allowed-domains "${target%%$'\n'*}")
 active_client=
 starting_client=0
 interrupted=0
@@ -35,17 +35,17 @@ cleanup() {
 	local result=$?
 	trap - EXIT
 	trap '' INT TERM
-	if [[ -n $active_client ]]; then
-		kill -KILL "$active_client" 2>/dev/null || true
-		wait "$active_client" 2>/dev/null || true
+	if [[ -n ${active_client} ]]; then
+		kill -KILL "${active_client}" 2>/dev/null || true
+		wait "${active_client}" 2>/dev/null || true
 	fi
 	if ! "${browser[@]}" close >/dev/null; then
-		printf 'Could not close browser session %s.\n' "$session" >&2
-		if [[ $result == 0 ]]; then
+		printf 'Could not close browser session %s.\n' "${session}" >&2
+		if [[ ${result} == 0 ]]; then
 			result=1
 		fi
 	fi
-	exit "$result"
+	exit "${result}"
 }
 
 interrupt() {
@@ -64,11 +64,11 @@ run_browser() {
 	active_client=$!
 	starting_client=0
 	if ((interrupted)); then
-		exit "$interrupted"
+		exit "${interrupted}"
 	fi
-	wait "$active_client" || result=$?
+	wait "${active_client}" || result=$?
 	active_client=
-	return "$result"
+	return "${result}"
 }
 
 trap cleanup EXIT
