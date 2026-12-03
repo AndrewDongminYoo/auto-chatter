@@ -138,6 +138,12 @@ PGSERVICE="$SUPABASE_ADMIN_SERVICE" psql -X --set ON_ERROR_STOP=1 --single-trans
 
 `deploy/supabase-access.sql`에 열거한 제품 테이블에 RLS를 켜고 `PUBLIC`, `anon`, `authenticated`, `service_role`의 접근 권한을 회수합니다.
 `auto_chatter_server`와 기존 Compose 역할 `automations_app`이 있으면 해당 역할에 SELECT·INSERT·UPDATE 정책과 필요한 sequence 접근을 허용합니다.
+`public`에 이미 있는 함수는 `PUBLIC`과 API 역할 세 곳의 실행 권한을 회수합니다.
+서버에는 서버가 호출하거나 쓰기 제약 검사에 필요한 함수의 실행 권한을 명시적으로 부여합니다.
+이 스크립트와 앱 migration은 같은 관리자 역할로 실행합니다. Supabase에서는 `postgres`입니다.
+해당 관리자가 새로 만드는 함수에 `PUBLIC`과 API 역할의 실행 권한이 자동으로 붙지 않도록 전역 기본 권한과 `public` 스키마 기본 권한을 함께 바꿉니다.
+전역 기본 권한 변경은 해당 관리자가 다른 스키마에 새로 만드는 함수에도 적용됩니다.
+Supabase가 관리하는 다른 역할의 기본 권한과 다른 스키마의 기존 함수에는 이 변경을 적용하지 않습니다.
 이 역할들은 전체 서비스 데이터를 처리하는 신뢰된 서버 역할이며 사용자별 격리는 서버의 세션·workspace 검사로 수행합니다.
 `PUBLIC`의 public 스키마 CREATE도 회수하므로 공유 프로젝트에는 그대로 적용하지 않습니다.
 새 테이블은 이 권한 파일에도 등록해야 합니다.

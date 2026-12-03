@@ -19,9 +19,9 @@ test("Supabase roles cannot read product data; the server role has DML without D
     );
     await client.query("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role BYPASSRLS; END IF; END $$");
     await client.query("DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='automations_app') THEN CREATE ROLE automations_app; END IF; END $$");
-    // The schema reset drops tables, not functions, so a ledger function keeps the grants of an earlier run; revoke
-    // them so that only the scripts below grant EXECUTE.
+    // The schema reset preserves functions. Clear prior server grants to verify the access script restores them.
     await client.query("REVOKE ALL ON FUNCTION public.active_contact_linked_sender(uuid,uuid,text), public.active_contact_time_zone_valid(text), public.record_active_contacts(uuid[],uuid[],text[],text[],timestamptz[],text[]) FROM auto_chatter_server, automations_app");
+    await client.query("REVOKE EXECUTE ON FUNCTION public.inbox_label_ids_valid(uuid[]), public.inbox_label_rule_keywords_valid(text[]) FROM auto_chatter_server, automations_app");
     const bootstrap = await readFile(new URL("../../deploy/init-app-user.sh", import.meta.url), "utf8");
     const grants = bootstrap.match(/GRANT SELECT, INSERT, UPDATE ON ALL TABLES[\s\S]*?GRANT USAGE, SELECT ON ALL SEQUENCES[^;]*;/);
     assert.ok(grants, "Compose initializer must declare application table grants");
@@ -86,7 +86,28 @@ test("Supabase roles cannot read product data; the server role has DML without D
     await client.query("RESET ROLE");
     await client.query("GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role");
     await client.query("GRANT CREATE ON SCHEMA public TO PUBLIC");
+    // The fixture also covers databases with API grants in the global defaults.
+    await client.query("ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC, anon, authenticated, service_role");
+    await client.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO PUBLIC, anon, authenticated, service_role");
+    await client.query("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO PUBLIC, anon, authenticated, service_role");
     await client.query(await readFile(new URL("../../deploy/supabase-access.sql", import.meta.url), "utf8"));
+    await client.query("BEGIN");
+    try {
+      await client.query("CREATE FUNCTION public.function_access_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+      const { rows } = await client.query(
+        `SELECT p.oid::regprocedure::text AS function
+         FROM pg_proc p
+         WHERE p.pronamespace = 'public'::regnamespace
+           AND (has_function_privilege('public', p.oid, 'EXECUTE')
+             OR has_function_privilege('anon', p.oid, 'EXECUTE')
+             OR has_function_privilege('authenticated', p.oid, 'EXECUTE')
+             OR has_function_privilege('service_role', p.oid, 'EXECUTE'))
+         ORDER BY 1`,
+      );
+      assert.deepEqual(rows, [], "PUBLIC and API roles must lack EXECUTE on existing and newly created public functions");
+    } finally {
+      await client.query("ROLLBACK");
+    }
     for (const role of ["anon", "authenticated", "service_role"]) {
       await client.query(`SET ROLE ${role}`);
       for (const table of [
@@ -160,6 +181,8 @@ test("Supabase roles cannot read product data; the server role has DML without D
       });
       await assert.rejects(client.query("SELECT * FROM workspace_deletion_records"), { code: "42501" });
       await assert.rejects(client.query("SELECT public.delete_expired_oauth_states()"), { code: "42501" });
+      await assert.rejects(client.query("SELECT public.inbox_label_ids_valid('{}')"), { code: "42501" });
+      await assert.rejects(client.query("SELECT public.inbox_label_rule_keywords_valid(ARRAY['refund'])"), { code: "42501" });
       await assert.rejects(client.query("SELECT public.active_contact_linked_sender(gen_random_uuid(),gen_random_uuid(),'1')"), { code: "42501" });
       await assert.rejects(client.query("SELECT public.record_active_contacts('{}','{}','{}','{}','{}','{}')"), { code: "42501" });
       await client.query("RESET ROLE");
