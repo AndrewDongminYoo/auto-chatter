@@ -958,10 +958,10 @@ ORDER BY 1,2,3;
 
 - RPO 24시간, RTO 4시간입니다. RTO에는 새 Supabase 프로젝트 준비, 복구, Hyperdrive 연결 변경, secret 등록, 배포가 들어갑니다.
 - 운영 Supabase 프로젝트는 2026-12-01부터 Pro 플랜이 아니므로 플랫폼의 프로젝트 백업에 기댈 수 없습니다. RPO는 직접 뜨는 `public` 덤프와 `auth` 덤프로만 지킵니다. 매일 백업은 두 경로로 뜨며, 어느 한쪽만 성공해도 그날의 RPO는 지켜집니다.
-- 주 경로: 비공개 저장소 `AndrewDongminYoo/auto-chatter-backup`의 GitHub Actions 예약 workflow가 매일 03:17 KST에 같은 범위를 덤프합니다.
+- 주 경로: 비공개 저장소 `AndrewDongminYoo/auto-chatter-backup`의 GitHub Actions workflow가 같은 범위를 덤프합니다. 별도 Cloudflare Worker `auto-chatter-backup-trigger`가 cron으로 매일 03:17 KST와 06:17 KST에 이 workflow를 실행하고, workflow 자체의 `schedule`은 예비로 남깁니다. 그날 UTC 날짜의 백업이 이미 있으면 뒤의 실행은 덤프하지 않습니다.
   - 접속 역할 `auto_chatter_backup`은 `pg_read_all_data` 멤버이고 `BYPASSRLS`이며, 트랜잭션은 기본으로 읽기 전용이고 쓰기 권한이 없습니다. 접속 제한은 2개입니다. 비밀번호는 SCRAM 검증값으로만 등록했습니다. 원문은 그 저장소의 `production` environment secret과, 교체에 쓰려고 남긴 무시되는 `deploy/secrets/`의 로컬 사본에 있습니다.
   - 묶음은 공개 키로 `openssl cms`(AES-256-GCM) 암호화해 비공개 산출물로 14일 동안 둡니다. 개인 키는 runner와 저장소에 없고, 비밀번호 관리자에 둡니다. 개인 키가 없으면 이 경로의 백업은 열 수 없습니다. 복호화에는 OpenSSL 3 이상이 필요하며, macOS 기본 LibreSSL로는 열리지 않습니다.
-  - GitHub는 부하가 높을 때 예약 실행을 늦추거나 빠뜨릴 수 있다고 문서에 적고 있습니다. 보조 경로를 유지하는 이유입니다.
+  - GitHub의 `schedule` 실행은 늦어질 수 있어서(2026-12-01 회차는 약 21시간 늦었습니다) Cloudflare cron으로 시각을 정합니다. Worker는 그 저장소에만 Actions 권한이 있는 토큰을 쓰며, 토큰이 만료되면 `schedule`만 남으므로 만료 전에 교체합니다. 보조 경로도 유지합니다.
   - 새 public 테이블은 `pg_read_all_data`로 따로 권한을 주지 않아도 덤프됩니다. 백업 역할의 권한은 `deploy/supabase-access.sql`이 다루지 않습니다.
 - 보조 경로: 2026-12-01부터 운영용 Mac의 예약 작업이 UTC 하루에 한 번 `public` 전체와 아래 [로그인 사용자 백업](#로그인-사용자-백업)의 `auth` 덤프를 뜹니다. Mac이 꺼져 있던 날은 다음에 켜졌을 때 그날 분을 뜨며, 꺼져 있던 동안의 날짜는 비게 됩니다.
   - 덤프를 검증한 뒤 묶음을 암호화해 iCloud Drive에 사본을 두고, 매번 복호화해 SHA-256을 원본과 비교한 다음에만 사본을 올립니다. 로컬과 사본 모두 최근 14일 분을 보존하며, 실패하면 macOS 알림과 로그를 남깁니다.
