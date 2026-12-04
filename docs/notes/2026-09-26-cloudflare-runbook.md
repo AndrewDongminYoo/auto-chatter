@@ -1065,7 +1065,8 @@ Auth 사용자와 이메일 식별자는 각각 2행, 활성 연락처 원장은
 
 합성 키와 발송 데이터로 키 교체와 재전달을 검증했습니다.
 선별한 Node·DB 테스트 71개와 `corepack pnpm test:cloudflare`의 테스트 106개가 통과했습니다.
-중단된 발송은 Cron에서 `unknown`으로 바뀌었고, 큐가 알림을 다시 전달해도 `unknown` 발송을 다시 시도하지 않았습니다.
+Cron은 10분 넘게 `sending` 상태에 있던 비공개 답장을 `unknown`으로 바꿨습니다.
+큐가 같은 알림을 다시 전달했을 때 발송 호출은 0회였습니다.
 #406 직전 코드(`bd1bf1e`)는 v1 봉투를 열었고, 현재 코드는 키링으로 v1 봉투를 읽고 새 키로 봉인한 v2 봉투를 열었습니다.
 이전 코드에 새 키를 주어도 v2 봉투는 열리지 않았고, 현재 코드에서도 이전 키만으로는 새 키로 봉인한 v2 봉투를 열 수 없었습니다.
 [Cloudflare 버전 문서](https://developers.cloudflare.com/workers/versions-and-deployments/)에 따르면 secret 변경은 새 버전을 만듭니다.
