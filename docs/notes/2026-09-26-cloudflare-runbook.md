@@ -963,7 +963,9 @@ ORDER BY 1,2,3;
 2026-11-30에 정한 목표와 담당:
 
 - RPO 24시간, RTO 4시간입니다. RTO에는 새 Supabase 프로젝트 준비, 복구, Hyperdrive 연결 변경, secret 등록, 배포가 들어갑니다.
-- 운영 Supabase 프로젝트는 2026-12-01부터 Pro 플랜이 아니므로 플랫폼의 프로젝트 백업에 기댈 수 없습니다. RPO는 직접 뜨는 `public` 덤프와 `auth` 덤프로만 지킵니다. 매일 백업은 두 경로로 뜨며, 어느 한쪽만 성공해도 그날의 RPO는 지켜집니다.
+- 운영 Supabase 프로젝트는 2026-12-01부터 Pro 플랜이 아니므로 두 경로에서 직접 뜨는 `public`과 `auth` 덤프를 사용합니다.
+  두 경로 중 가장 최근에 복구할 수 있는 백업을 기준으로 RPO 24시간을 판단합니다.
+  UTC 날짜마다 산출물이 한 개씩 있어도 생성 시각에 따라 백업 사이가 24시간을 넘을 수 있습니다.
 - 주 경로: 비공개 저장소 `AndrewDongminYoo/auto-chatter-backup`의 GitHub Actions workflow가 같은 범위를 덤프합니다. 별도 Cloudflare Worker `auto-chatter-backup-trigger`가 cron으로 매일 03:17 KST와 06:17 KST에 이 workflow를 실행하고, workflow 자체의 `schedule`은 예비로 남깁니다. 그날 UTC 날짜의 백업이 이미 있으면 뒤의 실행은 덤프하지 않습니다.
   - 접속 역할 `auto_chatter_backup`은 `pg_read_all_data` 멤버이고 `BYPASSRLS`이며, 트랜잭션은 기본으로 읽기 전용이고 쓰기 권한이 없습니다. 접속 제한은 2개입니다. 비밀번호는 SCRAM 검증값으로만 등록했습니다. 원문은 그 저장소의 `production` environment secret과, 교체에 쓰려고 남긴 무시되는 `deploy/secrets/`의 로컬 사본에 있습니다.
   - 묶음은 공개 키로 `openssl cms`(AES-256-GCM) 암호화해 비공개 산출물로 14일 동안 둡니다. 개인 키는 runner와 저장소에 없고, 비밀번호 관리자에 둡니다. 개인 키가 없으면 이 경로의 백업은 열 수 없습니다. 복호화에는 OpenSSL 3 이상이 필요하며, macOS 기본 LibreSSL로는 열리지 않습니다.
@@ -995,6 +997,18 @@ migration마다 뜨는 백업은 `pg_dump -Fc --schema=public`이며 Supabase의
 - 토큰 복호화는 확인하지 않았습니다. 운영 `TOKEN_ENCRYPTION_KEY`를 로컬로 꺼내지 않았기 때문입니다.
 - 실제 장애 복구 시간에는 새 Supabase 프로젝트 준비, Hyperdrive 연결 변경, secret 등록, 배포, 로그인 사용자 복구가 더해지며 이번 훈련은 그 시간을 재지 않았습니다.
 
+#### 정기 백업 실행 확인
+
+2026-12-04에 두 백업 경로의 실행 이력과 암호화 산출물을 확인했습니다.
+
+- 비공개 저장소의 수동 실행 `47003236461`은 12월 3일 00:28 UTC에 산출물을 올렸습니다.
+  내려받은 ZIP의 SHA-256이 GitHub 기록과 일치했고, ZIP 무결성과 내부 파일의 CMS AES-256-GCM 형식도 확인했습니다.
+  이 산출물의 복호화와 복구는 아직 확인하지 않았습니다.
+- 12월 4일 03:17·06:17 KST의 `workflow_dispatch` 실행과 04:36 KST의 GitHub 예약 실행은 모두 12월 3일 UTC 산출물 한 개를 찾아 덤프를 건너뛰었습니다.
+  시간이 겹칠 때는 전체 실행 상태와 함께 `backup` 작업 및 새 산출물 생성 여부를 확인합니다.
+- 운영용 Mac의 예약 작업은 12월 1일부터 3일까지 UTC 날짜별로 완료됐고 iCloud Drive 사본도 확인했습니다.
+  GitHub의 12월 1일과 2일 산출물은 약 30시간 47분 간격으로 올라왔고, 그 사이에 운영용 Mac의 12월 2일 사본이 생성됐습니다.
+
 #### 로그인 사용자 백업
 
 관리자 계정(`postgres.<project_ref>`)으로 Session pooler에 `sslmode=verify-full`로 접속하면 `auth` 스키마를 읽고 덤프할 수 있습니다.
@@ -1018,7 +1032,49 @@ MFA나 SSO를 켜면 해당 테이블을 데이터 덤프에 추가합니다.
 - 운영 `workspace_members` 3행 중 1행(혼자인 작업 공간의 owner)은 운영에서도 `auth.users`에 사용자가 없습니다. 복구본도 같은 상태이므로 비교 기준은 "멤버 3명 중 2명이 로그인 사용자와 이어짐"입니다.
 - 그 작업 공간에는 멤버 행 말고 데이터가 없었습니다(작업 공간 범위 테이블 모두 0행, 연결 0개). 2026-12-01 11:36Z에 관리자 연결에서 `delete_workspace_data`로 작업 공간을 삭제했고, 멤버 1행과 작업 공간 행만 지워졌으며 `workspace_deletion_records`에 증적 1건이 남았습니다. 이후 비교 기준은 "멤버 2명 모두 로그인 사용자와 이어짐"입니다.
 - 그 로그인 사용자가 언제 어떻게 없어졌는지는 확인하지 못했습니다. 이 프로젝트의 `auth.audit_log_entries`는 0행이고, Auth 사용자를 지운 작업 기록은 없습니다.
-- 이 시험은 덤프가 빠짐없고 운영과 같다는 것만 보여 줍니다. 새 Supabase 프로젝트에는 그 프로젝트의 auth 서버 버전에 맞는 `auth` 스키마가 이미 있고, 관리자 계정이 `auth.users`에 행을 넣을 수 있는지도 확인하지 않았습니다. 새 프로젝트에 넣는 시험은 아직 하지 않았습니다.
+- 이 시험은 운영 덤프의 로컬 복구 범위를 확인했습니다.
+  새 Supabase 프로젝트의 관리자 계정으로 복구할 수 있는지는 아래 훈련에서 확인했습니다.
+
+#### 새 Supabase 프로젝트의 Auth 복구 훈련
+
+2026-12-04에 운영과 다른 Free 조직의 서울 리전에 격리 프로젝트를 만들었습니다.
+대상 PostgreSQL은 17.12였고, `auth.schema_migrations`의 최신 버전은 12월 3일 운영 덤프와 같은 `20261116120000`이었습니다.
+Session pooler에 TLS `verify-full`로 연결해 관리자에게 두 Auth 테이블의 `INSERT` 권한이 있고 새 프로젝트의 두 테이블이 비어 있음을 확인했습니다.
+
+1. 운영 백업의 Auth 구조를 로컬 PostgreSQL 17 클러스터에 적용한 뒤 합성 이메일 계정과 연결된 이메일 식별자를 각각 한 행씩 만들었습니다.
+2. 정기 백업과 같은 `pg_dump -Fc --data-only --table=auth.users --table=auth.identities`로 덤프를 만들었습니다.
+   대상에서 합성 계정의 로그인 요청이 `invalid_credentials`로 거부되는 것을 확인한 뒤, 대상에 이미 있는 Auth 스키마에 `pg_restore --data-only --no-owner --exit-on-error --single-transaction`으로 데이터를 복구했습니다.
+   두 행의 지문이 일치했고, 지문에 인증 시각을 넣을 때는 연결의 시간대 차이를 피하기 위해 UTC로 변환했습니다.
+3. 복구한 계정의 기존 비밀번호로 새 세션이 발급됐고 Supabase의 `/auth/v1/user`가 원본과 같은 사용자 ID를 반환했습니다.
+   로컬에서 실행한 애플리케이션의 `/api/auth/login`도 기존 비밀번호로 세션 쿠키를 발급했고, `/api/me`에서 같은 ID와 발송 비활성 상태를 확인했습니다.
+   잘못된 비밀번호는 두 경로에서 모두 거부됐습니다.
+
+이 훈련에는 운영 사용자 데이터가 들어가지 않았습니다.
+운영 덤프를 사용한 로그인과 작업 공간 접근, Hyperdrive 전환과 배포를 포함한 전체 RTO 측정은 남아 있습니다.
+[Supabase의 Auth 사용자 이전 안내](https://supabase.com/kb/troubleshooting/migrating-auth-users-between-projects)는 대상의 Auth 스키마를 사용하는 데이터 이전 방법을 설명합니다.
+
+#### 최신 암호화 사본 복구와 롤백 호환성
+
+2026-12-04에 운영용 Mac의 iCloud Drive 암호화 사본을 메모리에서 열었습니다.
+덤프와 메타데이터 네 파일의 SHA-256이 로컬 사본과 일치했고, 덤프 세 파일의 SHA-256은 메타데이터에 적힌 값과도 일치했습니다.
+같은 덤프의 `public`과 `auth`를 일회용 로컬 PostgreSQL 17 DB 한 곳에 복구했습니다.
+복구는 약 1.6초 걸렸고 활성 작업 공간 멤버 2명은 모두 인증된 Auth 사용자와 이어졌습니다.
+Auth 사용자와 이메일 식별자는 각각 2행, 활성 연락처 원장은 6행, 암호화 토큰은 1행이었습니다.
+`public` 테이블 67개에 RLS가 켜져 있었고 서버 역할에 DELETE 권한이 있는 테이블은 0개였습니다.
+`deploy/migrate-multi-user.sql`을 다시 실행한 뒤에도 이 결과는 유지됐습니다.
+
+합성 키와 발송 데이터로 키 교체와 재전달을 검증했습니다.
+선별한 Node·DB 테스트 71개와 `corepack pnpm test:cloudflare`의 테스트 106개가 통과했습니다.
+Cron은 10분 넘게 `sending` 상태에 있던 비공개 답장을 `unknown`으로 바꿨습니다.
+큐가 같은 알림을 다시 전달했을 때 발송 호출은 0회였습니다.
+#406 직전 코드(`bd1bf1e`)는 v1 봉투를 열었고, 현재 코드는 키링으로 v1 봉투를 읽고 새 키로 봉인한 v2 봉투를 열었습니다.
+이전 코드에 새 키를 주어도 v2 봉투는 열리지 않았고, 현재 코드에서도 이전 키만으로는 새 키로 봉인한 v2 봉투를 열 수 없었습니다.
+[Cloudflare 버전 문서](https://developers.cloudflare.com/workers/versions-and-deployments/)에 따르면 secret 변경은 새 버전을 만듭니다.
+[롤백 문서](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)에 따르면 이전 Worker 버전을 선택해도 연결된 데이터는 되돌아가지 않습니다.
+따라서 키를 교체한 뒤 코드를 되돌릴 때는 #406 이후 커밋을 현재 키로 다시 배포하는 절차를 따릅니다.
+
+합성 Auth 훈련용 Supabase 프로젝트는 삭제하고 목록에서 사라진 것을 확인했습니다.
+운영 Auth 로그인, 운영 키 교체와 Hyperdrive 전환, 실배포·롤백까지 걸리는 전체 RTO는 미검증입니다.
 
 ## 6. 운영 로그와 경보
 

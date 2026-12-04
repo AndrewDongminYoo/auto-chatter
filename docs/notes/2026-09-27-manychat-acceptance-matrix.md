@@ -296,10 +296,12 @@
   - 공급자·실계정: 미검증
   - 운영 완료: 완료하지 않음
 - [#61](https://github.com/AndrewDongminYoo/auto-chatter/issues/61) 운영 백업·복구 훈련·암호화 키 회전·배포 복구
-  - 현재 코드: 토큰 암호화 키 교체(v2 봉투, 키링, cron 단계 `token_key_rewrap`, #406, [spec](../specs/2026-11-24-token-key-rotation.md)); 백업 범위·RPO/RTO·키 보관 담당자·분리 환경 복구 훈련은 없음
-  - 로컬 증거: 키 교체의 단위·DB·workerd 로컬 테스트, 그 밖의 범위는 추가 검증 필요
-  - 공급자·실계정: 미검증
-  - 운영 완료: 완료하지 않음
+  - 현재 코드: 토큰 암호화 키 교체(v2 봉투, 키링, cron 단계 `token_key_rewrap`, #406, [명세](../specs/2026-11-24-token-key-rotation.md))
+  - 로컬 증거: [최신 암호화 사본의 복구와 롤백 호환성 점검](2026-09-26-cloudflare-runbook.md#최신-암호화-사본-복구와-롤백-호환성)에서 `public`·Auth 동시 복구, 멤버 연결, 마이그레이션 재실행과 키 교체 전후 코드의 호환 범위를 확인함.
+  - 공급자·실계정: [새 Supabase 프로젝트의 Auth 복구 훈련](2026-09-26-cloudflare-runbook.md#새-supabase-프로젝트의-auth-복구-훈련)에서 합성 계정의 복구와 애플리케이션 로그인을 확인함.
+    운영 사용자 로그인과 기존 작업 공간 접근은 미검증.
+  - 운영 상태: [런북](2026-09-26-cloudflare-runbook.md#백업-복구-훈련)에 백업 범위·RPO/RTO·키 보관 담당자를 기록했고 [두 백업 경로의 실행과 산출물](2026-09-26-cloudflare-runbook.md#정기-백업-실행-확인)을 확인함.
+    운영 키 교체와 배포·롤백·`unknown` 처리까지 포함한 복구 훈련은 남음.
 - [#62](https://github.com/AndrewDongminYoo/auto-chatter/issues/62) 공개 다중 사용자 서비스 보안 회귀와 남용 방지
   - 현재 코드: 보안 회귀 감사 3회(#162·#169·#197)와 4차 감사(1부 발송 경로: 캠페인, DM 시작 트리거, 신원 연결 확인, 예약 답장, 세션 강화; 2부 읽기·데이터 경로: 세그먼트, 대상 고정, 연락처 CSV 내보내기·가져오기, 답장 템플릿, 보고서), 5차 감사(작업 공간 공개 API: 키, 연락처 읽기·쓰기, 플로 시작; 시작 중 키 폐기, 발송 직전 DM 신원 재확인, IPv6 IP 한도, `sender_id` 서로게이트 수정)와 그 회귀 테스트
   - 로컬 증거: [1·2차 감사](2026-10-07-security-regression-audit.md), [3차 감사](2026-10-12-security-regression-audit-3.md), [4차 감사](2026-11-09-security-regression-audit-4.md), [5차 감사](2026-11-28-security-regression-audit-5.md)
