@@ -1053,6 +1053,28 @@ Session pooler에 TLS `verify-full`로 연결해 관리자에게 두 Auth 테이
 운영 덤프를 사용한 로그인과 작업 공간 접근, Hyperdrive 전환과 배포를 포함한 전체 RTO 측정은 남아 있습니다.
 [Supabase의 Auth 사용자 이전 안내](https://supabase.com/kb/troubleshooting/migrating-auth-users-between-projects)는 대상의 Auth 스키마를 사용하는 데이터 이전 방법을 설명합니다.
 
+#### 최신 암호화 사본 복구와 롤백 호환성
+
+2026-12-04에 운영용 Mac의 iCloud Drive 암호화 사본을 메모리에서 열었습니다.
+덤프와 메타데이터 네 파일의 SHA-256이 로컬 사본과 일치했고, 덤프 세 파일의 SHA-256은 메타데이터에 적힌 값과도 일치했습니다.
+같은 덤프의 `public`과 `auth`를 일회용 로컬 PostgreSQL 17 DB 한 곳에 복구했습니다.
+복구는 약 1.6초 걸렸고 활성 작업 공간 멤버 2명은 모두 인증된 Auth 사용자와 이어졌습니다.
+Auth 사용자와 이메일 식별자는 각각 2행, 활성 연락처 원장은 6행, 암호화 토큰은 1행이었습니다.
+`public` 테이블 67개에 RLS가 켜져 있었고 서버 역할에 DELETE 권한이 있는 테이블은 0개였습니다.
+`deploy/migrate-multi-user.sql`을 다시 실행한 뒤에도 이 결과는 유지됐습니다.
+
+합성 키와 발송 데이터로 키 교체와 재전달을 검증했습니다.
+선별한 Node·DB 테스트 71개와 `corepack pnpm test:cloudflare`의 테스트 106개가 통과했습니다.
+중단된 발송은 Cron에서 `unknown`으로 바뀌었고, 큐가 알림을 다시 전달해도 `unknown` 발송을 다시 시도하지 않았습니다.
+#406 직전 코드(`bd1bf1e`)는 v1 봉투를 열었고, 현재 코드는 키링으로 v1 봉투를 읽고 새 키로 봉인한 v2 봉투를 열었습니다.
+이전 코드에 새 키를 주어도 v2 봉투는 열리지 않았고, 현재 코드에서도 이전 키만으로는 새 키로 봉인한 v2 봉투를 열 수 없었습니다.
+[Cloudflare 버전 문서](https://developers.cloudflare.com/workers/versions-and-deployments/)에 따르면 secret 변경은 새 버전을 만듭니다.
+[롤백 문서](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)에 따르면 이전 Worker 버전을 선택해도 연결된 데이터는 되돌아가지 않습니다.
+따라서 키를 교체한 뒤 코드를 되돌릴 때는 #406 이후 커밋을 현재 키로 다시 배포하는 절차를 따릅니다.
+
+합성 Auth 훈련용 Supabase 프로젝트는 삭제하고 목록에서 사라진 것을 확인했습니다.
+운영 Auth 로그인, 운영 키 교체와 Hyperdrive 전환, 실배포·롤백까지 걸리는 전체 RTO는 미검증입니다.
+
 ## 6. 운영 로그와 경보
 
 지표·경보·로그 형식의 계약은 [운영 지표·경보 명세](../specs/2026-10-01-operations-health.md)가 소유합니다.

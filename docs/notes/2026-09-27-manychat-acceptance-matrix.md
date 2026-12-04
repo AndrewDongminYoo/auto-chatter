@@ -297,7 +297,7 @@
   - 운영 완료: 완료하지 않음
 - [#61](https://github.com/AndrewDongminYoo/auto-chatter/issues/61) 운영 백업·복구 훈련·암호화 키 회전·배포 복구
   - 현재 코드: 토큰 암호화 키 교체(v2 봉투, 키링, cron 단계 `token_key_rewrap`, #406, [명세](../specs/2026-11-24-token-key-rotation.md))
-  - 로컬 증거: 키 교체의 단위·DB·workerd 테스트, 격리 PostgreSQL에서 `public` 복구·마이그레이션 재실행과 `auth.users`·`auth.identities` 복구 확인
+  - 로컬 증거: [최신 암호화 사본의 복구와 롤백 호환성 점검](2026-09-26-cloudflare-runbook.md#최신-암호화-사본-복구와-롤백-호환성)에서 `public`·Auth 동시 복구, 멤버 연결, 마이그레이션 재실행과 키 교체 전후 코드의 호환 범위를 확인함.
   - 공급자·실계정: [새 Supabase 프로젝트의 Auth 복구 훈련](2026-09-26-cloudflare-runbook.md#새-supabase-프로젝트의-auth-복구-훈련)에서 합성 계정의 복구와 애플리케이션 로그인을 확인함.
     운영 사용자 로그인과 기존 작업 공간 접근은 미검증.
   - 운영 상태: [런북](2026-09-26-cloudflare-runbook.md#백업-복구-훈련)에 백업 범위·RPO/RTO·키 보관 담당자를 기록했고 [두 백업 경로의 실행과 산출물](2026-09-26-cloudflare-runbook.md#정기-백업-실행-확인)을 확인함.
