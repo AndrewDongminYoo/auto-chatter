@@ -64,6 +64,7 @@ WITH metrics AS (
              AND automation.connection_id=reply.connection_id AND automation.sender_id=reply.sender_id AND (automation.paused OR automation.handoff_paused))),
         (SELECT min(greatest(delivery.next_attempt_at,c.send_paused_until,
            (SELECT max(called.provider_called_at) FROM campaign_deliveries called WHERE called.connection_id=c.id),
+           c.campaign_carried_until-interval '1 hour',
            ${campaignBudgetReopenedAtSql("c.id")})) FROM campaign_deliveries delivery
          WHERE delivery.connection_id=c.id AND ${campaignDeliveryDueSql("delivery")}
            AND ${campaignBudgetOpenSql("c.id")}),
