@@ -686,6 +686,74 @@ test("a connection at its hourly campaign budget is not claimed until a call lea
   assert.equal((await rows(run))[0].status, "sent");
 });
 
+async function recordCampaignBudget() {
+  const run = await campaign([]);
+  await pool.query(
+    `INSERT INTO campaign_deliveries(workspace_id,run_id,connection_id,sender_id,recipient_id,status,attempt_id,
+       attempt_started_at,provider_message_id,sent_at,provider_called_at)
+     SELECT $1,$2,$3,(50000+n)::text,(60000+n)::text,'sent',gen_random_uuid(),now()-interval '30 minutes','m'||n,
+       now()-interval '30 minutes',now()-interval '30 minutes' FROM generate_series(1,$4::int) n`,
+    [W, run, C, CAMPAIGN_HOURLY_BUDGET],
+  );
+}
+
+test("person deletion keeps recent campaign calls in the claim budget and queue metrics", async () => {
+  const run = await campaign([["1001", "2001"]]);
+  await recordCampaignBudget();
+  await pool.query("UPDATE campaign_deliveries SET next_attempt_at=now()-interval '65 minutes' WHERE run_id=$1", [run]);
+  const seen = graph();
+  assert.equal(await deliver(seen), false);
+  await pool.query("SELECT public.delete_person_data($1,$2,$3,'comment_sender','50001')", [W, C, owner]);
+  await pool.query("SELECT public.delete_person_data($1,$2,$3,'dm_recipient','60002')", [W, C, owner]);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM campaign_deliveries WHERE sender_id IN ('50001','50002')")).rows[0].n, 0);
+  assert.equal(await deliver(seen), false);
+  assert.equal((await connectionMetrics(pool, W))[0]!.oldest_due_pending_seconds, null);
+  assert.equal((await rows(run))[0].status, "pending");
+  assert.equal(seen.posts.length, 0);
+  // After the older live calls expire, a more recent carried call still counts as queue progress.
+  await pool.query("UPDATE campaign_deliveries SET provider_called_at=now()-interval '2 hours' WHERE provider_called_at IS NOT NULL");
+  await pool.query("UPDATE instagram_connections SET campaign_carried_until=now()+interval '59 minutes' WHERE id=$1", [C]);
+  const wait = (await connectionMetrics(pool, W))[0]!.oldest_due_pending_seconds;
+  assert.ok(wait !== null && wait >= 60 && wait < 120, String(wait));
+});
+
+test("connection deletion and reconnect keep the campaign budget until its carry expires", async () => {
+  await recordCampaignBudget();
+  await pool.query("UPDATE instagram_connections SET active=false,send_enabled=false,access_token_encrypted=NULL,token_expires_at=NULL WHERE id=$1", [C]);
+  await pool.query("SELECT public.delete_connection_data($1,$2,$3,'100')", [W, C, owner]);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM campaign_deliveries WHERE connection_id=$1", [C])).rows[0].n, 0);
+  // The OAuth reconnect reuses the row for the same account; enable inbox and sending again on that row.
+  await pool.query(
+    `UPDATE instagram_connections SET active=true,send_enabled=true,inbox_enabled=true,
+    inbox_enabled_at=now()-interval '1 day',access_token_encrypted=$2,token_expires_at=now()+interval '30 days' WHERE id=$1`,
+    [C, TOKEN],
+  );
+  const run = await campaign([["1001", "2001"]]);
+  await pool.query("UPDATE campaign_deliveries SET next_attempt_at=now()-interval '65 minutes' WHERE run_id=$1", [run]);
+  const seen = graph();
+  assert.equal(await deliver(seen), false);
+  assert.equal((await connectionMetrics(pool, W))[0]!.oldest_due_pending_seconds, null);
+  await pool.query("UPDATE instagram_connections SET campaign_carried_until=now()-interval '1 minute' WHERE id=$1", [C]);
+  const reopened = (await connectionMetrics(pool, W))[0]!.oldest_due_pending_seconds;
+  assert.ok(reopened !== null && reopened >= 60 && reopened < 120, String(reopened));
+  assert.equal(await deliver(seen), true);
+  assert.equal(seen.posts.length, 1);
+});
+
+test("campaign carry ignores expired and uncalled deliveries and disappears with the workspace", async () => {
+  await recordCampaignBudget();
+  await pool.query(`UPDATE campaign_deliveries SET provider_called_at=CASE WHEN sender_id='50001'
+    THEN now()-interval '61 minutes' END WHERE sender_id IN ('50001','50002')`);
+  await pool.query("SELECT public.delete_person_data($1,$2,$3,'comment_sender','50001')", [W, C, owner]);
+  await pool.query("SELECT public.delete_person_data($1,$2,$3,'comment_sender','50002')", [W, C, owner]);
+  const carry = (await pool.query("SELECT campaign_carried_calls,campaign_carried_until FROM instagram_connections WHERE id=$1", [C])).rows[0];
+  assert.deepEqual(carry, { campaign_carried_calls: 0, campaign_carried_until: null });
+  await pool.query("UPDATE instagram_connections SET active=false,send_enabled=false,access_token_encrypted=NULL,token_expires_at=NULL WHERE id=$1", [C]);
+  const result = (await pool.query("SELECT public.delete_workspace_data($1,$2) AS result", [W, owner])).rows[0].result;
+  assert.equal(result.deleted_counts.campaign_deliveries, CAMPAIGN_HOURLY_BUDGET - 2);
+  assert.equal((await pool.query("SELECT 1 FROM instagram_connections WHERE id=$1", [C])).rowCount, 0);
+});
+
 test("stale sending rows become unknown, and the cron completion then completes their run", async () => {
   const stale = await campaign([["1001", "2001"]]);
   const empty = await campaign([]);

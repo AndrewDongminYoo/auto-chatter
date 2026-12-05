@@ -83,5 +83,6 @@ BEGIN;
 \ir ../db/migrations/081_api_key_contact_writes.sql
 \ir ../db/migrations/082_flow_api_starts.sql
 \ir ../db/migrations/083_inbox_echoes_edits.sql
+\ir ../db/migrations/084_campaign_budget_carry.sql
 \ir supabase-access.sql
 COMMIT;

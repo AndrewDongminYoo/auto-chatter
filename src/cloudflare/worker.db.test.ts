@@ -2765,8 +2765,12 @@ test("a connection at its campaign budget is neither claimed nor woken, while it
   assert.equal(await consume(), "ack");
   assert.equal(sends, 2);
   assert.equal((await campaignRows(run))[0].status, "pending");
-  // Once a call leaves the hour the cron wakes it and the queue sends it.
-  await pool.query("UPDATE campaign_deliveries SET provider_called_at=now()-interval '61 minutes' WHERE sender_id='budget-1'");
+  // Deleting one campaign row does not reopen the budget while its call is carried.
+  await pool.query("DELETE FROM campaign_deliveries WHERE sender_id='budget-1'");
+  await worker.scheduled({}, env);
+  assert.deepEqual(published, []);
+  // Once the carried call leaves the hour the cron wakes it and the queue sends it.
+  await pool.query("UPDATE instagram_connections SET campaign_carried_until=now()-interval '1 second' WHERE id=$1", [connectionId]);
   await worker.scheduled({}, env);
   assert.deepEqual(published, [{ connectionId }]);
   assert.equal(await consume(), "ack");
