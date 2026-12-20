@@ -52,9 +52,10 @@ export function parseFieldCondition(input: Record<string, unknown>): FieldCondit
   };
 }
 
+// A lone surrogate (\p{Cs}) is refused too: every caller stores the value as jsonb, whose input rejects it.
 export function isValidFieldValue(type: string, value: unknown): boolean {
   return type === "text"
-    ? typeof value === "string" && value.length <= 1000 && !/[\p{Cc}\p{Cf}]/u.test(value.replace(/[\n\r\t]/g, ""))
+    ? typeof value === "string" && value.length <= 1000 && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value.replace(/[\n\r\t]/g, ""))
     : type === "number"
       ? typeof value === "number" && Number.isFinite(value)
       : type === "boolean"
