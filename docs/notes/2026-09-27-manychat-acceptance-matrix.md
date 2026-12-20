@@ -31,6 +31,7 @@
 2026-11-30에 #20 행을 발신 echo·수정 이벤트 코드(migration 083)에 맞춰 갱신했습니다.
 2026-12-09에 여러 계정의 동일인 연결을 범위에서 빼기로 정하고, #25 행을 완료 조건과 대조한 뒤 #25를 닫았습니다([결정 기록](https://github.com/AndrewDongminYoo/auto-chatter/issues/25#issuecomment-7550637699)).
 2026-12-19에 #14 행을 앱 검수 승인과 추가 계정의 실계정 검증에 맞춰 갱신했습니다.
+2026-12-20에 #62 행에 공개 전 조건 정리를 연결했습니다.
 
 [목표 명세](../specs/2026-09-25-messaging-automation-platform.md)와 [백로그](2026-09-27-manychat-backlog.md)의 알려진 필수 작업을 코드·로컬 검사·실계정·운영 적용으로 구분합니다.
 기준은 `591cc091e5e3cdb55bba20fe65d3c662df800fd4`이며 아래 이슈별 목록의 미완료는 구현된 첫 DM·팔로우·연락처 기능을 없다고 판정한 것이 아닙니다.
@@ -309,7 +310,7 @@
   - 현재 코드: 보안 회귀 감사 3회(#162·#169·#197)와 4차 감사(1부 발송 경로: 캠페인, DM 시작 트리거, 신원 연결 확인, 예약 답장, 세션 강화; 2부 읽기·데이터 경로: 세그먼트, 대상 고정, 연락처 CSV 내보내기·가져오기, 답장 템플릿, 보고서), 5차 감사(작업 공간 공개 API: 키, 연락처 읽기·쓰기, 플로 시작; 시작 중 키 폐기, 발송 직전 DM 신원 재확인, IPv6 IP 한도, `sender_id` 서로게이트 수정)와 그 회귀 테스트
   - 로컬 증거: [1·2차 감사](2026-10-07-security-regression-audit.md), [3차 감사](2026-10-12-security-regression-audit-3.md), [4차 감사](2026-11-09-security-regression-audit-4.md), [5차 감사](2026-11-28-security-regression-audit-5.md)
   - 공급자·실계정: 미검증
-  - 운영 완료: 완료하지 않음
+  - 운영 완료: 완료하지 않음; 공개 전에 남은 조건은 [조건 정리](2026-12-20-public-connect-readiness.md)
 - [#63](https://github.com/AndrewDongminYoo/auto-chatter/issues/63) 가입부터 플로·인박스·결제까지 사용성·접근성 검증
   - 현재 코드: 부분 기반
   - 로컬 증거: 기존 증거 있음, 추가 검증 필요
@@ -339,7 +340,7 @@ FAQ AI는 오프라인 평가·초안 모드와 예산·인계가 확인되기 �
 
 | 제공 범위                         | 현재 제한 사유                                                                               | 공개 여부의 결정 담당자와 조건                                                                                                                                                                                       |
 | --------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 다른 사용자의 Instagram 연결      | 앱 검수 승인과 앱 역할이 없는 계정의 실계정 검증은 끝났지만, 공개 연결 설정은 꺼져 있습니다. | 제가 [#62](https://github.com/AndrewDongminYoo/auto-chatter/issues/62)의 남은 조건을 확인한 뒤 공개 연결을 결정합니다.                                                                                               |
+| 다른 사용자의 Instagram 연결      | 앱 검수 승인과 앱 역할이 없는 계정의 실계정 검증은 끝났지만, 공개 연결 설정은 꺼져 있습니다. | 제가 [공개 전 조건](2026-12-20-public-connect-readiness.md)을 확인한 뒤 공개 연결을 결정합니다.                                                                                                                      |
 | Instagram 팔로우 조건과 확인 버튼 | 제한된 실계정 결과만 있으며, 확인 불가·중복 이벤트가 남았고 웹에는 버튼이 표시되지 않습니다. | 제가 [#14](https://github.com/AndrewDongminYoo/auto-chatter/issues/14)의 남은 결과와 [#13](https://github.com/AndrewDongminYoo/auto-chatter/issues/13)의 운영 증거를 확인합니다.                                     |
 | Messenger·Telegram                | 채널 어댑터와 채널별 정책 검사가 구현되지 않았습니다.                                        | 구현자는 [#37](https://github.com/AndrewDongminYoo/auto-chatter/issues/37)–[#39](https://github.com/AndrewDongminYoo/auto-chatter/issues/39)를 검증하고, 제가 필요한 공급자 권한을 확인한 뒤 제공 여부를 결정합니다. |
 | Email·SMS                         | 발신 인증, 출시 국가, 동의와 비용 정책 및 발송 어댑터가 확정되지 않았습니다.                 | 제가 [#44](https://github.com/AndrewDongminYoo/auto-chatter/issues/44)–[#46](https://github.com/AndrewDongminYoo/auto-chatter/issues/46)의 공급자·지역 결정을 확인한 뒤 제공합니다.                                  |
