@@ -128,6 +128,20 @@ beforeEach(async () => {
 
 after(async () => pool.end());
 
+// A top-level navigation from another site is a GET that carries the SameSite=Lax session cookie and no Origin.
+// It must not spend the stored token on Graph calls or write profile rows.
+test("a cross-site navigation to the inbox list makes no Graph call and stores no profile", async () => {
+  await seed("501");
+  await appApi(
+    new Request("https://app.test/api/inbox", { method: "GET", headers: { cookie: "__Host-ac-access=test", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } }),
+    baseEnv,
+    () => ({ query: pool.query.bind(pool), connect: pool.connect.bind(pool), end: async () => {} }) as unknown as Pool,
+    graphFetch(agent),
+  );
+  assert.deepEqual(graphCalls, []);
+  assert.deepEqual(await profiles(), []);
+});
+
 test("a fetched username is stored and shown, and fetched again only after 7 days", async () => {
   await seed("501");
   assert.deepEqual(await list(), { "501": "user_501" });
