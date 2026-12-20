@@ -454,6 +454,18 @@ test("wrong encryption key cannot change the token or call Meta", async () => {
   assert.equal((await pool.query("SELECT access_token_encrypted FROM instagram_connections WHERE id=$1", [connection])).rows[0].access_token_encrypted, ciphertext);
 });
 
+// A token the key cannot open is not a Meta refusal, so the refresh never records a reconnect marker for it.
+test("a refresh with a wrong encryption key records no reconnect marker", async () => {
+  const connection = "33333333-3333-4333-8333-333333333333";
+  const ciphertext = sealSecret("old-token", env.TOKEN_ENCRYPTION_KEY, `${workspaceId}:98765`);
+  await pool.query("INSERT INTO instagram_connections(id,workspace_id,account_id,active,access_token_encrypted,token_expires_at,token_obtained_at) VALUES($1,$2,'98765',true,$3,now()+interval '20 days',now()-interval '2 days')", [connection, workspaceId, ciphertext]);
+  const provider: typeof fetch = async () => {
+    throw new Error("provider must not be called");
+  };
+  assert.deepEqual(await refreshDueInstagramTokensWithFailures(pool, Buffer.alloc(32, 3).toString("base64"), provider), { refreshed: 0, failed: 1 });
+  assert.deepEqual((await pool.query("SELECT reauth_required_at,reauth_reason FROM instagram_connections WHERE id=$1", [connection])).rows[0], { reauth_required_at: null, reauth_reason: null });
+});
+
 test("an invite accepted while the callback runs leaves no connection in the abandoned workspace", async () => {
   const { request } = await authorization();
   const invite = await createInvite(pool, other, { email: user.email, role: "admin" }, "https://app.test");

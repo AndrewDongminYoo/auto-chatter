@@ -4,6 +4,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { Pool } from "pg";
 import { resetTestSchema } from "../test-schema.ts";
 import { ingestComments } from "./store.ts";
+import { assertActiveContactLimit } from "./active-contact-limit.ts";
 import { deliveryRecipientOptedOut, recordChannelConsentEvent } from "./channel-consent.ts";
 import { PreSendVerificationError, ProviderRateLimitedError, ProviderRejectedError, processNextPrivateReply, recoverStalePrivateReplies, runPrivateReplyWorker, type PrivateReplyTransport } from "./reply-worker.ts";
 
@@ -940,6 +941,48 @@ test("consent read failure defers private reply before provider POST", async () 
   );
   assert.equal(providerPosts, 0);
   assert.deepEqual(await pool.query("SELECT status,failure_code,attempt_id FROM private_reply_outbox").then((result) => result.rows[0]), { status: "pending", failure_code: "consent_unavailable", attempt_id: null });
+});
+
+// A failed active contact limit read defers the reply; it never sends unchecked.
+test("active contact limit read failure defers private reply before provider POST", async () => {
+  await queueReply();
+  const limitFailurePool = {
+    query: (sql: string, values?: unknown[]) => {
+      if (sql.includes("person AS MATERIALIZED")) throw new Error("limit database unavailable");
+      return pool.query(sql, values);
+    },
+  } as Pool;
+  let providerPosts = 0;
+  assert.equal(
+    await processNextPrivateReply(
+      limitFailurePool,
+      {
+        verify: verified,
+        send: async () => {
+          providerPosts++;
+          return { messageId: "must-not-send" };
+        },
+      },
+      () => now,
+      connectionId,
+    ),
+    true,
+  );
+  assert.equal(providerPosts, 0);
+  assert.deepEqual(await pool.query("SELECT status,failure_code,attempt_id FROM private_reply_outbox").then((result) => result.rows[0]), { status: "pending", failure_code: "active_contact_limit_unavailable", attempt_id: null });
+});
+
+// The transports' final guard turns a failed limit read into a retry, never into a pass.
+test("the active contact limit guard turns a failed read into a retry", async () => {
+  const failing = {
+    query: async () => {
+      throw new Error("limit database unavailable");
+    },
+  } as unknown as Pool;
+  await assert.rejects(
+    assertActiveContactLimit(failing, workspaceId, connectionId, { kind: "comment_sender", id: "sender-1" }),
+    (error: unknown) => error instanceof PreSendVerificationError && error.disposition === "retry" && error.failureCode === "active_contact_limit_unavailable",
+  );
 });
 
 test("delivery opt-out resolves verified bridge and revoke in one database snapshot", async () => {

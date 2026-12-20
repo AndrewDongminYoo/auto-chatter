@@ -142,6 +142,19 @@ test("a write made after the read wins over the rewrap", async () => {
   assert.deepEqual((await pool.query("SELECT secret_encrypted,retired_at IS NOT NULL AS retired FROM webhook_signing_keys")).rows, [{ secret_encrypted: null, retired: true }]);
 });
 
+// A disconnect that clears the token between the read and the write keeps it cleared.
+test("a disconnect made after the read is not undone by the rewrap", async () => {
+  await addConnection(1, (context) => sealSecret("token-1", previousKey, context));
+  const racing = {
+    query: async (text: string, values?: unknown[]) => {
+      if (text.trimStart().startsWith("UPDATE instagram_connections")) await pool.query("UPDATE instagram_connections SET active=false,send_enabled=false,access_token_encrypted=NULL,token_expires_at=NULL WHERE id=$1", [connectionId(1)]);
+      return pool.query(text, values);
+    },
+  } as unknown as Pool;
+  assert.deepEqual(await rewrapSealedSecrets(racing, keys), { rewrapped: 0, failed: 0 });
+  assert.equal((await connections())[0]!.access_token_encrypted, null);
+});
+
 test("a token refresh that loses its save to a rewrap is due again at once and refreshes the rewrapped token", async () => {
   await addConnection(1, (context) => sealSecret("token-1", previousKey, context));
   await pool.query("UPDATE instagram_connections SET token_expires_at=now()+interval '20 days',reauth_required_at=NULL,reauth_reason=NULL,reauth_token_obtained_at=NULL");

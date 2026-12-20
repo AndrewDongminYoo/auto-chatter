@@ -141,6 +141,40 @@ test("Instagram review allowlist and explicit public switch permit OAuth", async
   assert.equal(disabled.status, 403);
 });
 
+// An allow-listed email that Supabase has not confirmed does not pass the connect gate.
+test("an unconfirmed allow-listed email cannot start Instagram OAuth", async () => {
+  const fetchImpl = (async () => Response.json({ id: userId, email: "a@example.test" })) as typeof fetch;
+  const query = async (sql: string) => ({
+    rows: sql.includes("workspace_members") ? [{ workspace_id: workspaceId, role: "owner" }] : [],
+  });
+  const pool = {
+    query,
+    connect: async () => ({ query, release: () => {} }),
+    end: async () => {},
+  } as unknown as Pool;
+  const response = await appApi(
+    new Request("https://app.test/api/instagram/connect", {
+      method: "POST",
+      headers: { origin: "https://app.test", cookie: "__Host-ac-access=test-session" },
+    }),
+    {
+      ...config,
+      APP_ORIGIN: "https://app.test",
+      INSTAGRAM_OAUTH_APP_ID: "123",
+      INSTAGRAM_OAUTH_APP_SECRET: "synthetic-secret",
+      TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+      META_GRAPH_VERSION: "v26.0",
+      INSTAGRAM_INTERNAL_EMAILS: "a@example.test",
+    },
+    () => pool,
+    fetchImpl,
+  );
+  assert.equal(response.status, 401);
+  const body = (await response.json()) as { error?: string; url?: string };
+  assert.equal(body.error, "confirmed_email_required");
+  assert.equal(body.url, undefined);
+});
+
 test("an agent cannot start an Instagram connection", async () => {
   const fetchImpl = (async () => Response.json({ id: userId, email: "a@example.test", email_confirmed_at: "2026-09-25" })) as typeof fetch;
   const pool = {

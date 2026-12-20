@@ -294,6 +294,15 @@ test("missing configuration fails before any claim, and a token that does not de
   assert.deepEqual(provider.accounts, []);
 });
 
+// A token this key cannot open is a configuration fault, not a Meta rejection, so it never asks for a reconnect.
+test("a token that does not decrypt records no reconnect marker", async () => {
+  const provider = meta();
+  await pool.query("UPDATE instagram_connections SET access_token_encrypted=$2 WHERE id=$1", [connection, sealSecret("token-98765", Buffer.alloc(32, 8).toString("base64"), `${workspaceId}:98765`)]);
+  assert.deepEqual(await run(provider.fetchImpl), { checked: 1, failed: 1 });
+  assert.deepEqual((await pool.query("SELECT reauth_required_at,reauth_reason FROM instagram_connections WHERE id=$1", [connection])).rows[0], { reauth_required_at: null, reauth_reason: null });
+  assert.deepEqual(provider.accounts, []);
+});
+
 async function authorization() {
   const response = await beginInstagramOAuth(pool, user, env);
   const state = new URL(((await response.json()) as { url: string }).url).searchParams.get("state")!;
