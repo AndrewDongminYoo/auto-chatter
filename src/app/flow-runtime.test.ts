@@ -352,6 +352,9 @@ test("a reply that cannot be saved is recorded and the run continues on replied"
   const cases: [Partial<typeof input> & { replyText: string }, string][] = [
     [{ replyText: "x".repeat(1001) }, "reply_invalid"],
     [{ replyText: "bad\u0000byte" }, "reply_invalid"],
+    // Lone surrogates that a removed line break would join into a valid pair; jsonb rejects the stored original.
+    [{ replyText: "a\ud800\n\udc00" }, "reply_invalid"],
+    [{ replyText: "a\ud800" }, "reply_invalid"],
     [{ replyText: "XL", writableFields: new Set() }, "field_unavailable"],
   ];
   for (const [overrides, outcome] of cases) {
