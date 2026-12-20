@@ -159,7 +159,7 @@ jobs:
       - name: Verify local HTTPS proxy
         run: |
           docker compose --env-file /dev/null --profile public up -d proxy
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if docker compose --env-file /dev/null cp proxy:/data/caddy/pki/authorities/local/root.crt /tmp/caddy-root.crt; then break; fi
             sleep 1
           done
