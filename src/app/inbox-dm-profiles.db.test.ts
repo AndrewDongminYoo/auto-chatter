@@ -128,6 +128,20 @@ beforeEach(async () => {
 
 after(async () => pool.end());
 
+// A top-level navigation from another site is a GET that carries the SameSite=Lax session cookie and no Origin.
+// It must not spend the stored token on Graph calls or write profile rows.
+test("a cross-site navigation to the inbox list makes no Graph call and stores no profile", async () => {
+  await seed("501");
+  await appApi(
+    new Request("https://app.test/api/inbox", { method: "GET", headers: { cookie: "__Host-ac-access=test", "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" } }),
+    baseEnv,
+    () => ({ query: pool.query.bind(pool), connect: pool.connect.bind(pool), end: async () => {} }) as unknown as Pool,
+    graphFetch(agent),
+  );
+  assert.deepEqual(graphCalls, []);
+  assert.deepEqual(await profiles(), []);
+});
+
 test("a fetched username is stored and shown, and fetched again only after 7 days", async () => {
   await seed("501");
   assert.deepEqual(await list(), { "501": "user_501" });
@@ -449,4 +463,35 @@ test("migration 076 replays over stored rows, keeps the canonical deletion funct
   await assert.rejects(pool.query("UPDATE instagram_dm_profiles SET failure_code='other'"), { code: "23514" });
   const runner = await readFile(new URL("../../deploy/migrate-multi-user.sql", import.meta.url), "utf8");
   assert.ok(runner.indexOf("076_instagram_dm_profiles.sql") > runner.indexOf("075_dm_start_limits.sql") && runner.indexOf("076_instagram_dm_profiles.sql") < runner.indexOf("supabase-access.sql"));
+});
+
+// A listed row that names another workspace's connection never reads, opens or spends that connection's token.
+test("a listed conversation of another workspace's connection is not claimed or fetched", async () => {
+  const otherWorkspace = "77777777-7777-4777-8777-777777777777";
+  const otherConnection = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  await pool.query("INSERT INTO workspaces(id) VALUES($1)", [otherWorkspace]);
+  await pool.query(
+    `INSERT INTO instagram_connections(id,workspace_id,account_id,username,active,inbox_enabled,inbox_enabled_at,access_token_encrypted,token_expires_at)
+     VALUES($1,$2,'777','other',true,true,now()-interval '1 day',$3,now()+interval '30 days')`,
+    [otherConnection, otherWorkspace, sealSecret(token, encryptionKey, `${otherWorkspace}:777`)],
+  );
+  await pool.query(
+    `INSERT INTO instagram_inbox_messages(workspace_id,connection_id,recipient_id,message_id,text,kind,message_at)
+     VALUES($1,$2,'501',gen_random_uuid()::text,'hello','text',now()-interval '1 minute')`,
+    [otherWorkspace, otherConnection],
+  );
+  const logged: string[] = [];
+  const warn = console.warn;
+  console.warn = (...values: unknown[]) => void logged.push(values.join(" "));
+  try {
+    assert.deepEqual(await refreshDmProfiles(pool, workspaceId, [{ connection_id: otherConnection, recipient_id: "501", profile_due: true }], baseEnv, graphFetch(agent)), []);
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(graphCalls, []);
+  assert.deepEqual(await profiles(), []);
+  assert.deepEqual(
+    logged.filter((line) => line.includes(otherConnection)),
+    [],
+  );
 });

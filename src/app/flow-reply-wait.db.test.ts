@@ -536,6 +536,18 @@ test("a reply too long for a text field is recorded and the run still continues"
   assert.equal(await sizeOf("sender-1"), undefined);
 });
 
+// JSON.parse keeps an escaped lone surrogate from a signed body, and PostgreSQL's jsonb input rejects it: saving it
+// would fail the DM transaction, and with it every DM in the same webhook body.
+test("a reply holding a lone surrogate is recorded as invalid and the run still continues", async () => {
+  const id = await enabledFlow();
+  await comment("comment-1", "sender-1");
+  await sendAll();
+  await dm("9001", "a\ud800");
+  const [run] = await runs(id);
+  assert.deepEqual(outcomes(run), ["start:next", "ask:queued", "wait:replied", "wait:reply_invalid", "answered:added"]);
+  assert.equal(await sizeOf("sender-1"), undefined);
+});
+
 test("the most recent reply's run takes the message when one person waits on two flows", async () => {
   const first = await enabledFlow(waitingDocument({ save: false }));
   const second = await enabledFlow(waitingDocument({ mediaId: "1790", save: false }));

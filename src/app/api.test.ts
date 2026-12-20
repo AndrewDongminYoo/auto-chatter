@@ -141,6 +141,40 @@ test("Instagram review allowlist and explicit public switch permit OAuth", async
   assert.equal(disabled.status, 403);
 });
 
+// An allow-listed email that Supabase has not confirmed does not pass the connect gate.
+test("an unconfirmed allow-listed email cannot start Instagram OAuth", async () => {
+  const fetchImpl = (async () => Response.json({ id: userId, email: "a@example.test" })) as typeof fetch;
+  const query = async (sql: string) => ({
+    rows: sql.includes("workspace_members") ? [{ workspace_id: workspaceId, role: "owner" }] : [],
+  });
+  const pool = {
+    query,
+    connect: async () => ({ query, release: () => {} }),
+    end: async () => {},
+  } as unknown as Pool;
+  const response = await appApi(
+    new Request("https://app.test/api/instagram/connect", {
+      method: "POST",
+      headers: { origin: "https://app.test", cookie: "__Host-ac-access=test-session" },
+    }),
+    {
+      ...config,
+      APP_ORIGIN: "https://app.test",
+      INSTAGRAM_OAUTH_APP_ID: "123",
+      INSTAGRAM_OAUTH_APP_SECRET: "synthetic-secret",
+      TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+      META_GRAPH_VERSION: "v26.0",
+      INSTAGRAM_INTERNAL_EMAILS: "a@example.test",
+    },
+    () => pool,
+    fetchImpl,
+  );
+  assert.equal(response.status, 401);
+  const body = (await response.json()) as { error?: string; url?: string };
+  assert.equal(body.error, "confirmed_email_required");
+  assert.equal(body.url, undefined);
+});
+
 test("an agent cannot start an Instagram connection", async () => {
   const fetchImpl = (async () => Response.json({ id: userId, email: "a@example.test", email_confirmed_at: "2026-09-25" })) as typeof fetch;
   const pool = {
@@ -220,6 +254,43 @@ test("a denied Instagram callback returns to the app with a bounded reason", asy
   );
   assert.equal(invalidState.status, 400);
   assert.deepEqual(await invalidState.json(), { error: "invalid_oauth_state" });
+});
+
+// The callback is a redirect from instagram.com, so the browser marks it cross-site; it must still reach the code exchange.
+test("an Instagram callback marked cross-site still reaches the code exchange", async (t) => {
+  t.mock.method(console, "warn", () => undefined);
+  let exchanged = false;
+  const fetchImpl = (async (input: string | URL | Request) => {
+    if (!String(input).includes("api.instagram.com")) return Response.json({ id: userId, email: "a@example.test", email_confirmed_at: "2026-09-25" });
+    exchanged = true;
+    return Response.json({ error_type: "OAuthException", code: 400, error_message: "synthetic message" }, { status: 400 });
+  }) as typeof fetch;
+  const pool = {
+    query: async (sql: string) => ({
+      rows: sql.includes("workspace_members") ? [{ workspace_id: workspaceId, role: "owner" }] : [{ state_hash: "consumed" }],
+      rowCount: 1,
+    }),
+    end: async () => {},
+  } as unknown as Pool;
+  const state = "a".repeat(64);
+  const response = await appApi(
+    new Request(`https://app.test/api/instagram/callback?state=${state}&code=test-code`, {
+      headers: { cookie: `__Host-ac-access=test-session; __Host-ac-oauth=${state}`, "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" },
+    }),
+    {
+      ...config,
+      APP_ORIGIN: "https://app.test",
+      INSTAGRAM_OAUTH_APP_ID: "123",
+      INSTAGRAM_OAUTH_APP_SECRET: "synthetic-secret",
+      TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+      META_GRAPH_VERSION: "v26.0",
+      INSTAGRAM_INTERNAL_EMAILS: "a@example.test",
+    },
+    () => pool,
+    fetchImpl,
+  );
+  assert.equal(exchanged, true);
+  assert.deepEqual(await response.json(), { error: "instagram_connection_failed" });
 });
 
 test("an Instagram callback provider failure logs the request's cf-ray as its correlation ID", async (t) => {
@@ -401,6 +472,28 @@ test("owned media list returns display metadata and an opaque cursor without cre
   assert.equal(body.after, "next_cursor");
   assert.equal(JSON.stringify(body).includes("access_token"), false);
   assert.equal(JSON.stringify(body).includes("evil.test"), false);
+});
+
+test("a media request from another site makes no Graph call, while same-origin and typed requests still read", async () => {
+  for (const [site, status] of [
+    ["cross-site", 403],
+    ["same-site", 403],
+    ["same-origin", 200],
+    ["none", 200],
+  ] as const) {
+    let graphCalls = 0;
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (new URL(String(input)).hostname === "graph.instagram.com") graphCalls++;
+      return mediaFetch()(input, init);
+    }) as typeof fetch;
+    const request = new Request(`https://app.test/api/connections/${connectionId}/media`, { headers: { cookie: "__Host-ac-access=test-session", "sec-fetch-site": site } });
+    const response = await appApi(request, mediaConfig, () => mediaPool(), fetchImpl);
+    assert.equal(response.status, status, site);
+    if (status === 403) {
+      assert.deepEqual(await response.json(), { error: "cross_site_request" });
+      assert.equal(graphCalls, 0, site);
+    }
+  }
 });
 
 test("another workspace's connection cannot trigger a Graph read", async () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
+import { openSecret, sealSecret } from "./secrets.ts";
 import { dohResolver, isPublicAddress, parseWebhookUrl, signingKeyContext, webhookSignature } from "./webhook-delivery.ts";
 
 test("a webhook URL is https on port 443 with a public-looking host name", () => {
@@ -141,4 +142,17 @@ test("a failed DNS lookup throws instead of reporting no address", async () => {
       throw new Error("network down");
     }) as typeof fetch)("hooks.example.com"),
   );
+});
+
+// A sealed signing secret opens only under its own workspace, endpoint and key, never under a token context.
+test("a sealed signing secret does not open under another endpoint, workspace or a token context", () => {
+  const key = Buffer.alloc(32, 5).toString("base64");
+  const workspace = "11111111-1111-4111-8111-111111111111";
+  const endpoint = "22222222-2222-4222-8222-222222222222";
+  const id = "33333333-3333-4333-8333-333333333333";
+  const sealed = sealSecret("whsec_test", key, signingKeyContext(workspace, endpoint, id));
+  assert.equal(openSecret(sealed, key, signingKeyContext(workspace, endpoint, id)), "whsec_test");
+  assert.throws(() => openSecret(sealed, key, signingKeyContext(workspace, "44444444-4444-4444-8444-444444444444", id)));
+  assert.throws(() => openSecret(sealed, key, signingKeyContext("55555555-5555-4555-8555-555555555555", endpoint, id)));
+  assert.throws(() => openSecret(sealed, key, `${workspace}:${endpoint}`));
 });

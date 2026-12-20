@@ -53,6 +53,21 @@ test("only a 4xx Graph error with code 100 and subcode 33 counts as a missing ob
   assert.equal(isMissingMediaError(400, [deleted]), false);
 });
 
+// A broken key configuration is the operator's problem: telling the user to reconnect would not fix it, and with an
+// invalid previous key the reconnect fails as well.
+test("an invalid previous token key answers 503 instagram_not_configured, not a reconnect", async () => {
+  let calls = 0;
+  const fetchImpl = (async () => {
+    calls++;
+    return Response.json({});
+  }) as typeof fetch;
+  assert.deepEqual(await rejection(connectionMedia(pool, user, connectionId, { ...env, TOKEN_ENCRYPTION_KEY_PREVIOUS: "short" }, {}, fetchImpl)), {
+    status: 503,
+    code: "instagram_not_configured",
+  });
+  assert.equal(calls, 0);
+});
+
 test("a single-media lookup answers 404 media_not_found for a deleted post", async () => {
   assert.deepEqual(
     await rejection(

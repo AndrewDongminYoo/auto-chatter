@@ -16,7 +16,7 @@ import { archiveReplyTemplate, createReplyTemplate, listReplyTemplates, previewR
 import { archiveLabelRule, createLabelRule, listLabelRules, updateLabelRule } from "./inbox-label-rules.ts";
 import { changeReminder, closeReminder, createReminder, listReminders } from "./inbox-reminders.ts";
 import type { Pool } from "pg";
-import { ApiError, AuthClient, clearSession, isUuid, json, readJson, readOptionalJson, requireSameOrigin, type AuthEnv, type User } from "./auth.ts";
+import { ApiError, AuthClient, clearSession, isUuid, json, readJson, readOptionalJson, refuseCrossSiteGet, requireSameOrigin, type AuthEnv, type User } from "./auth.ts";
 import { limitAuthRequest, spendApiAllowance, type AuthRateLimitEnv, type RateLimitBinding } from "./auth-rate-limit.ts";
 import { archiveRule, listActivity, currentWorkspace, disconnectConnection, ensureWorkspace, listConnections, listRules, saveRule, saveWorkspaceSettings, parseRule, updateConnection } from "./settings.ts";
 import { acceptInvite, changeMemberRole, createInvite, listInvites, listMembers, memberEntitlements, removeMember, revokeInvite } from "./workspace-members.ts";
@@ -221,6 +221,7 @@ export async function appApi(
         return json(await connectionHealth(pool, user, health[1]!, env, fetchImpl, correlationId));
       }
       if (url.pathname === "/api/inbox" && request.method === "GET") {
+        refuseCrossSiteGet(request);
         // Every list request scans all of the workspace's DMs.
         await spendApiLimit(env.INBOX_LIST_LIMIT, user.id);
         return json(await listInbox(pool, user, url.searchParams, env, fetchImpl));
@@ -526,6 +527,7 @@ export async function appApi(
       if (commentRule && request.method === "DELETE") return json(await archiveRule(pool, user, commentRule[1]!));
       const media = /^\/api\/connections\/([a-f0-9-]+)\/media(?:\/(\d{1,40}))?$/.exec(url.pathname);
       if (media && request.method === "GET") {
+        refuseCrossSiteGet(request);
         if (url.searchParams.getAll("after").length > 1) throw new ApiError(400, "invalid_media_request");
         // Every request reads Instagram Graph. The rule list looks up each visible rule's post, so single-post
         // lookups have their own allowance; the lookup on rule save above is not counted.

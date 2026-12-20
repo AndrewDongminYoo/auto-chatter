@@ -33,6 +33,15 @@ export function requireSameOrigin(request: Request): void {
   if (request.headers.get("origin") !== new URL(request.url).origin) throw new ApiError(403, "origin_rejected");
 }
 
+// A GET that spends the stored Instagram token or writes data must not come from another site: a top-level navigation
+// carries the SameSite=Lax session cookie and no Origin. The dashboard's own fetch sends `same-origin`, and an address
+// typed into the browser sends `none`. A browser that sends no Sec-Fetch-Site gets no protection from this check.
+// Never apply it to the OAuth callback, which arrives as a redirect from instagram.com.
+export function refuseCrossSiteGet(request: Request): void {
+  const site = request.headers.get("sec-fetch-site");
+  if (site !== null && site !== "same-origin" && site !== "none") throw new ApiError(403, "cross_site_request");
+}
+
 function requireJsonType(request: Request): void {
   if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) throw new ApiError(415, "json_required");
 }
