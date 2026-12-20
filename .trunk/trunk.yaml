@@ -7,7 +7,7 @@ cli:
 plugins:
   sources:
     - id: trunk
-      ref: v1.11.0-fork.6
+      ref: v1.12.0-fork.1
       uri: https://github.com/AndrewDongminYoo/trunk-plugins
 # Many linters and tools depend on runtimes - configure them here. (https://docs.trunk.io/runtimes)
 runtimes:
@@ -40,7 +40,7 @@ lint:
             runtime: python
             run: python3 .trunk/configs/trufflehog_to_sarif.py
   enabled:
-    - actionlint@1.7.12
+    - actionlint@1.17.0
     - black@26.12.0
     - cspell@10.7.0
     - eslint@10.17.0
