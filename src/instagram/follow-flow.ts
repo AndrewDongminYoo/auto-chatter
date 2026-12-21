@@ -7,7 +7,7 @@ import { deliveryRecipientOptedOut } from "./channel-consent.ts";
 import { PreSendVerificationError, ProviderRateLimitedError, ProviderRejectedError } from "./reply-worker.ts";
 import { resumeRepliedFlowRun } from "./store.ts";
 import { lockDmStartSenders, startDmTriggerFlow } from "./dm-start-trigger.ts";
-import { recordActiveContacts } from "./active-contacts.ts";
+import { inboundLedgerStatement, recordActiveContacts } from "./active-contacts.ts";
 import { ACTIVE_CONTACT_LIMIT, ACTIVE_CONTACT_LIMIT_UNAVAILABLE, activeContactLimitBlocks } from "../app/plans.ts";
 
 const normalized = (text: string) => text.normalize("NFC").trim().toLowerCase();
@@ -105,16 +105,15 @@ async function recordActiveContactDms(client: PoolClient, messages: readonly Ins
   // transaction, so a deletion of its person data could commit first and leave a sender ID in the ledger.
   const locked = await client.query<{ id: string }>("SELECT id::text FROM instagram_connections WHERE account_id=ANY($1::text[]) AND active ORDER BY id FOR SHARE", [[...new Set(batch.map((message) => message.accountId))]]);
   if (!locked.rows.length) return;
-  await recordActiveContacts(
-    client,
-    "inbound_dm_record_failed",
-    `SELECT public.record_active_contacts(array_agg(c.workspace_id),array_agg(c.id),array_agg('dm_recipient'::text),
-       array_agg(m.sender_id),array_agg(least(m.message_at,now())),array_agg('dm_received'::text))
-     FROM unnest($1::text[],$2::text[],$3::timestamptz[]) AS m(account_id,sender_id,message_at)
+  const statement = inboundLedgerStatement(
+    `SELECT c.workspace_id,c.id AS connection_id,'dm_recipient'::text AS identity_kind,m.sender_id AS identity,
+       least(m.message_at,now()) AS activity_at,'dm_received'::text AS activity_kind,m.arrival
+     FROM unnest($1::text[],$2::text[],$3::timestamptz[]) WITH ORDINALITY AS m(account_id,sender_id,message_at,arrival)
      JOIN instagram_connections c ON c.account_id=m.account_id AND c.id=ANY($4::uuid[])
      WHERE m.sender_id ~ '^[0-9]{1,40}$'`,
     [batch.map((message) => message.accountId), batch.map((message) => message.senderId), batch.map((message) => message.timestamp), locked.rows.map((row) => row.id)],
   );
+  await recordActiveContacts(client, "inbound_dm_record_failed", statement.sql, statement.values);
 }
 
 // Offers one DM to the flow run waiting for this person's reply and to the follow confirmation, in the

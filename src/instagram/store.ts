@@ -4,7 +4,7 @@ import { matchesCommentRule, type CommentRuleMatch } from "./comment-rule.ts";
 import { fieldWriteTargets, parseFlowDocument, webhookFieldIds, type FlowDocument } from "../app/flow-schema.ts";
 import { flowWebhookPayload, matchesFlowTrigger, planFlowRun, type FlowChanges, type FlowPlan, type ResumeEntry } from "../app/flow-runtime.ts";
 import { lockContact, replySavedFields } from "../app/contact-fields.ts";
-import { recordActiveContacts } from "./active-contacts.ts";
+import { inboundLedgerStatement, recordActiveContacts } from "./active-contacts.ts";
 
 const ACTION_TYPES = new Set(["add_tag", "remove_tag", "set_field"]);
 // When a reply wait ends: the time its private reply was sent plus the timeout of the wait node in
@@ -155,15 +155,14 @@ export async function ingestComments(pool: Pool, comments: readonly InstagramCom
 // not stored, so an own comment under only that ID is still recorded.
 async function recordActiveContactComments(client: PoolClient, eventIds: readonly string[]): Promise<void> {
   if (!eventIds.length) return;
-  await recordActiveContacts(
-    client,
-    "comment_record_failed",
-    `SELECT public.record_active_contacts(array_agg(e.workspace_id),array_agg(e.connection_id),array_agg('comment_sender'::text),
-       array_agg(e.sender_id),array_agg(e.created_at),array_agg('comment'::text))
+  const statement = inboundLedgerStatement(
+    `SELECT e.workspace_id,e.connection_id,'comment_sender'::text AS identity_kind,e.sender_id AS identity,
+       e.created_at AS activity_at,'comment'::text AS activity_kind,e.id AS arrival
      FROM instagram_comment_events e JOIN instagram_connections c ON c.id=e.connection_id AND c.workspace_id=e.workspace_id
      WHERE e.id=ANY($1::bigint[]) AND e.sender_id<>c.account_id AND e.sender_id IS DISTINCT FROM c.instagram_user_id`,
     [eventIds],
   );
+  await recordActiveContacts(client, "comment_record_failed", statement.sql, statement.values);
 }
 
 // Starts the enabled flow published for this media, inside the comment's ingestion transaction.
