@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { after, before, beforeEach, test } from "node:test";
 import { Pool } from "pg";
 import { ingestComments } from "../instagram/store.ts";
+import { inboundLedgerStatement } from "../instagram/active-contacts.ts";
 import { ingestMessages } from "../instagram/follow-flow.ts";
 import type { InstagramMessage } from "../instagram/message-events.ts";
 import { verifiedDmRecipientsSql } from "./inbox-identity.ts";
@@ -48,12 +49,14 @@ async function workspace(id: string, timeZone: string, connection: string, accou
 
 // The ledger statement of ingestComments (recordActiveContactComments in src/instagram/store.ts) for stored comments.
 async function recordComments(where = "TRUE") {
-  await pool.query(
-    `SELECT public.record_active_contacts(array_agg(e.workspace_id),array_agg(e.connection_id),array_agg('comment_sender'::text),
-       array_agg(e.sender_id),array_agg(e.created_at),array_agg('comment'::text))
+  const statement = inboundLedgerStatement(
+    `SELECT e.workspace_id,e.connection_id,'comment_sender'::text AS identity_kind,e.sender_id AS identity,
+       e.created_at AS activity_at,'comment'::text AS activity_kind,e.id AS arrival
      FROM instagram_comment_events e JOIN instagram_connections c ON c.id=e.connection_id AND c.workspace_id=e.workspace_id
      WHERE (${where}) AND e.sender_id<>c.account_id AND e.sender_id IS DISTINCT FROM c.instagram_user_id`,
+    [],
   );
+  await pool.query(statement.sql, statement.values);
 }
 
 // A stored comment with a chosen created_at, recorded as ingestComments records it.
@@ -850,4 +853,64 @@ test("the active contact limit stops a new person at the limit and everyone over
   await pool.query("UPDATE workspaces SET plan='free',time_zone='Invalid/Zone' WHERE id=$1", [seoul]);
   assert.equal(await blocks({ kind: "comment_sender", id: "new" }), false);
   await assert.rejects(activeContactLimitBlocks(pool, "99999999-9999-4999-8999-999999999999", null, null), { message: "workspace_required", status: 403 });
+});
+
+// Ledger rows of the current billing month of a workspace under made-up comment sender keys.
+async function fillCurrentMonth(ws: string, connection: string, timeZone: string, count: number, prefix: string) {
+  await pool.query(
+    `INSERT INTO active_contacts(workspace_id,billing_month,connection_id,person_key_kind,person_key,first_activity_at,activity_kind,time_zone)
+     SELECT $1,$2::date,$3,'comment_sender',$4||n,now(),'comment',$5 FROM generate_series(1,$6::int) n`,
+    [ws, await currentMonth(timeZone), connection, prefix, timeZone, count],
+  );
+}
+
+const received = (sender: string, id: string, accountId = "100") => ({ accountId, commentId: id, postId: "1789", senderId: sender, text: "hi" });
+
+test("received comments and DMs count new people only up to the limit, so outsiders cannot push a workspace over it", async () => {
+  const usage = async (ws = seoul) => (await activeContactUsage(pool, ws)).count;
+  // 26 outsiders comment on a free workspace (25 included) in one webhook body: the first 25 places are taken.
+  await ingestComments(
+    pool,
+    Array.from({ length: 26 }, (_, n) => received(`9${String(n).padStart(2, "0")}`, `c-${n}`)),
+  );
+  assert.equal(await usage(), 25);
+  assert.equal(await activeContactLimitBlocks(pool, seoul, seoulConnection, null), false, "the workspace is not over its limit");
+  const recorded = (await ledger()).map((row) => row.person_key!);
+  const counted = recorded[0]!;
+  assert.equal(await activeContactLimitBlocks(pool, seoul, seoulConnection, { kind: "comment_sender", id: counted }), false, "a counted person is still answered");
+  const left = Array.from({ length: 26 }, (_, n) => `9${String(n).padStart(2, "0")}`).find((sender) => !recorded.includes(sender));
+  assert.ok(left);
+  assert.equal(await activeContactLimitBlocks(pool, seoul, seoulConnection, { kind: "comment_sender", id: left }), true, "the uncounted person is a new person at the limit");
+  // A new commenter or DM sender adds nothing more; a counted person commenting again adds nothing either.
+  await ingestComments(pool, [received("950", "c-50"), received(counted, "c-51")]);
+  await ingestMessages(pool, [dm("951", "m-51", new Date())]);
+  assert.equal(await usage(), 25);
+  // Another workspace in the same body keeps its own places.
+  await ingestComments(pool, [received("960", "c-60", "200"), received("952", "c-52")]);
+  assert.equal(await usage(angeles), 1);
+  assert.equal(await usage(), 25);
+  // A higher plan has free places again.
+  await pool.query("UPDATE workspaces SET plan='essential' WHERE id=$1", [seoul]);
+  await ingestComments(pool, [received("953", "c-53")]);
+  assert.equal(await usage(), 26);
+});
+
+test("received DMs below the limit take only the free places, in activity order", async () => {
+  // A fixed month, so the test does not depend on the day it runs: 2026-11 in Seoul, as fillLedger writes.
+  await fillLedger(23, "p");
+  await ingestMessages(pool, [dm("703", "m-3", new Date("2026-11-15T00:00:03Z")), dm("701", "m-1", new Date("2026-11-15T00:00:01Z")), dm("702", "m-2", new Date("2026-11-15T00:00:02Z"))]);
+  assert.deepEqual(
+    (await ledger()).filter((row) => row.person_key_kind === "dm_recipient").map((row) => row.person_key),
+    ["701", "702"],
+  );
+  assert.equal((await activeContactUsage(pool, seoul, "2026-11-20T00:00:00Z")).count, 25);
+});
+
+test("comments of one batch share their time, so the free places go in arrival order, not by sender ID", async () => {
+  await fillCurrentMonth(seoul, seoulConnection, "Asia/Seoul", 24, "p");
+  await ingestComments(pool, [received("950", "c-1"), received("150", "c-2")]);
+  assert.deepEqual(
+    (await ledger()).filter((row) => !row.person_key!.startsWith("p")).map((row) => row.person_key),
+    ["950"],
+  );
 });
